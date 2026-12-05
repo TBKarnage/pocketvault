@@ -30,6 +30,27 @@ const memoryIndexCache = new Map<string, SystemThumbnailIndex>();
 const pendingIndexFetches = new Map<string, Promise<SystemThumbnailIndex | null>>();
 const indexFailedAt = new Map<string, number>();
 
+/**
+ * Clears in-memory and on-disk Libretro thumbnail repo indexes and retry cooldowns
+ * so an admin-triggered artwork sync fetches a fresh index from GitHub.
+ */
+export async function clearArtworkIndexCache(): Promise<void> {
+  memoryIndexCache.clear();
+  indexFailedAt.clear();
+  const artworkRoot = resolveContainedPath(config.dataDir, 'artwork');
+  try {
+    if (!fs.existsSync(artworkRoot)) return;
+    const entries = await fsp.readdir(artworkRoot);
+    await Promise.all(
+      entries
+        .filter((name) => name.startsWith('_index_') && name.endsWith('.json'))
+        .map((name) => fsp.unlink(path.join(artworkRoot, name)).catch(() => {})),
+    );
+  } catch {
+    // ignore cache cleanup errors
+  }
+}
+
 function sanitizeLibretroName(name: string): string {
   // Libretro replaces &, *, /, :, `, <, >, ?, \, |, " with _
   return name.replace(/[&*/:`<>?\\|"]/g, '_');
@@ -37,6 +58,7 @@ function sanitizeLibretroName(name: string): string {
 
 function stripTags(name: string): string {
   return name
+    .replace(/^\s*\d{3,5}\s*[-–—.]\s*/, '')
     .replace(/\s*\([^)]*\)/g, '')
     .replace(/\s*\[[^\]]*\]/g, '')
     .trim();
@@ -44,7 +66,7 @@ function stripTags(name: string): string {
 
 /**
  * Normalizes a title for fuzzy matching against Libretro thumbnail filenames:
- * - Strips region/language/revision tags `(...)` and `[...]`
+ * - Strips leading ROM catalog numbers (e.g. "1986 - ") and region/revision tags `(...)` and `[...]`
  * - Handles "The Foo" vs "Foo, The"
  * - Treats `&`, `+`, `_`, and `and` equivalently (e.g. "Dr. Mario & Puzzle League" vs "+")
  */
@@ -240,6 +262,12 @@ function resolveBestMatchFromIndex(
     const matches = lookup.byNormTitle.get(norm);
     if (matches && matches.length > 0) {
       return matches[0];
+    }
+    // Also try with/without trailing "version" (e.g. "Pokemon FireRed" <-> "Pokemon - FireRed Version")
+    const altNorm = norm.endsWith(' version') ? norm.slice(0, -' version'.length).trim() : `${norm} version`;
+    const altMatches = lookup.byNormTitle.get(altNorm);
+    if (altMatches && altMatches.length > 0) {
+      return altMatches[0];
     }
   }
 

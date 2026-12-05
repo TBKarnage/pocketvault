@@ -122,6 +122,17 @@ export interface ScanStatusDto {
   errors: string[];
 }
 
+export interface ArtworkSyncStatusDto {
+  isSyncing: boolean;
+  lastSyncStartedAt: number | null;
+  lastSyncCompletedAt: number | null;
+  totalChecked: number;
+  artworkFound: number;
+  stillMissing: number;
+  missingTitles: string[];
+  errors: string[];
+}
+
 export interface AuditLogDto {
   id: string;
   actorEmail: string;
@@ -398,6 +409,12 @@ export const api = {
 
   getScanStatus: () => requestJson<{ status: ScanStatusDto }>('/api/admin/scan/status'),
 
+  triggerArtworkSync: (sync = true, refresh = true) =>
+    requestJson<{ status: ArtworkSyncStatusDto; message?: string }>(
+      `/api/admin/artwork/sync?sync=${sync ? 'true' : 'false'}&refresh=${refresh ? 'true' : 'false'}`,
+      { method: 'POST' },
+    ),
+
   getAdminAudit: () => requestJson<{ logs: AuditLogDto[] }>('/api/admin/audit'),
 
   getAdminStats: () =>
@@ -406,6 +423,7 @@ export const api = {
       romsDir: string;
       counts: {
         games: number;
+        missingArtwork: number;
         profiles: number;
         saves: number;
         saveBytes: number;
@@ -413,5 +431,6 @@ export const api = {
         cheats: number;
       };
       scanStatus: ScanStatusDto;
+      artworkSyncStatus: ArtworkSyncStatusDto;
     }>('/api/admin/stats'),
 };

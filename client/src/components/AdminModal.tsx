@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Download,
   HardDrive,
+  Image as ImageIcon,
   Lock,
   Plus,
   RefreshCw,
@@ -12,7 +13,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { api, type ProfileDto } from '../api/client';
+import { api, type ArtworkSyncStatusDto, type ProfileDto } from '../api/client';
 import { useAppStore } from '../store/useAppStore';
 import { ACCENT_COLORS, AVATAR_OPTIONS, ProfileAvatar } from './ProfileAvatar';
 import { formatRelativeTime } from './SavesDrawer';
@@ -39,6 +40,8 @@ export function AdminModal({ profiles, onClose }: AdminModalProps) {
   const [clearPin, setClearPin] = useState(false);
   const [saving, setSaving] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const [syncingArt, setSyncingArt] = useState(false);
+  const [lastArtResult, setLastArtResult] = useState<ArtworkSyncStatusDto | null>(null);
 
   const { data: stats, refetch: refetchStats } = useQuery({
     queryKey: ['adminStats'],
@@ -160,6 +163,30 @@ export function AdminModal({ profiles, onClose }: AdminModalProps) {
       });
     } finally {
       setScanning(false);
+    }
+  };
+
+  const handleSyncArtwork = async () => {
+    setSyncingArt(true);
+    try {
+      const res = await api.triggerArtworkSync(true, true);
+      setLastArtResult(res.status);
+      await refetchStats();
+      await queryClient.invalidateQueries({ queryKey: ['games'] });
+      await queryClient.invalidateQueries({ queryKey: ['gameDetail'] });
+      addToast({
+        type: res.status.artworkFound > 0 ? 'success' : 'info',
+        title: 'Artwork Sync Complete',
+        detail: `Checked ${res.status.totalChecked} games · +${res.status.artworkFound} found · ${res.status.stillMissing} still missing`,
+      });
+    } catch (err) {
+      addToast({
+        type: 'error',
+        title: 'Artwork sync failed',
+        detail: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setSyncingArt(false);
     }
   };
 
@@ -453,7 +480,7 @@ export function AdminModal({ profiles, onClose }: AdminModalProps) {
 
           {tab === 'library' && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
+              <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
                 <div>
                   <h3 className="text-sm font-bold text-white">Read-Only ROM Scanner</h3>
                   <p className="mt-0.5 text-xs text-slate-400">
@@ -472,10 +499,52 @@ export function AdminModal({ profiles, onClose }: AdminModalProps) {
                 </button>
               </div>
 
+              <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-white">Artwork & Cover Sync</h3>
+                    <p className="mt-0.5 text-xs text-slate-400">
+                      Refreshes the Libretro Thumbnails index and fetches missing box &amp; title art
+                      {typeof stats?.counts.missingArtwork === 'number'
+                        ? stats.counts.missingArtwork === 0
+                          ? ' · All games have artwork!'
+                          : ` · ${stats.counts.missingArtwork} game${stats.counts.missingArtwork === 1 ? '' : 's'} missing artwork`
+                        : '.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={syncingArt}
+                    onClick={() => void handleSyncArtwork()}
+                    className="inline-flex shrink-0 items-center gap-2 rounded-xl border border-indigo-500/50 bg-indigo-950/60 px-4 py-2 text-xs font-bold text-indigo-100 hover:bg-indigo-600 hover:text-white disabled:opacity-50"
+                  >
+                    <ImageIcon className={`h-3.5 w-3.5 ${syncingArt ? 'animate-pulse' : ''}`} />
+                    {syncingArt ? 'Syncing Art...' : 'Sync Missing Artwork'}
+                  </button>
+                </div>
+
+                {lastArtResult && lastArtResult.stillMissing > 0 && (
+                  <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3 text-xs text-slate-300">
+                    <p className="font-semibold text-amber-300">
+                      {lastArtResult.stillMissing} game{lastArtResult.stillMissing === 1 ? '' : 's'} had no
+                      Libretro match:
+                    </p>
+                    <p className="mt-1 line-clamp-3 text-[11px] text-slate-400">
+                      {lastArtResult.missingTitles.join(', ')}
+                    </p>
+                    <p className="mt-1.5 text-[11px] text-slate-500">
+                      Tip: You can upload custom cover art for any game from its detail drawer (Edit
+                      Metadata).
+                    </p>
+                  </div>
+                )}
+              </div>
+
               {stats && (
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                   {[
                     { label: 'Indexed Games', val: stats.counts.games },
+                    { label: 'Missing Artwork', val: stats.counts.missingArtwork },
                     { label: 'Family Profiles', val: stats.counts.profiles },
                     { label: 'Cloud Saves', val: stats.counts.saves },
                     {

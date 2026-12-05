@@ -13,7 +13,7 @@ import { db } from '../db/index.js';
 import { games } from '../db/schema.js';
 import { cleanRomTitle, computeCrc32, computeSha1, normalizeTitleKey } from '../utils/hash.js';
 import { extractZipEntryToMemory, findRomInZip } from '../utils/zip.js';
-import { fetchAndCacheArtwork } from './artwork.js';
+import { clearArtworkIndexCache, fetchAndCacheArtwork } from './artwork.js';
 import { syncAutoMatchedCheatsForGame } from './cheats.js';
 
 const require = createRequire(import.meta.url);
@@ -291,3 +291,116 @@ export async function scanRomsLibrary(): Promise<ScanStatus> {
 
   return getScanStatus();
 }
+
+export interface ArtworkSyncStatus {
+  isSyncing: boolean;
+  lastSyncStartedAt: number | null;
+  lastSyncCompletedAt: number | null;
+  totalChecked: number;
+  artworkFound: number;
+  stillMissing: number;
+  missingTitles: string[];
+  errors: string[];
+}
+
+const artworkSyncStatus: ArtworkSyncStatus = {
+  isSyncing: false,
+  lastSyncStartedAt: null,
+  lastSyncCompletedAt: null,
+  totalChecked: 0,
+  artworkFound: 0,
+  stillMissing: 0,
+  missingTitles: [],
+  errors: [],
+};
+
+export function getArtworkSyncStatus(): ArtworkSyncStatus {
+  return {
+    ...artworkSyncStatus,
+    missingTitles: [...artworkSyncStatus.missingTitles],
+    errors: [...artworkSyncStatus.errors],
+  };
+}
+
+/**
+ * Re-checks indexed games that are missing box art or title/cart art against the
+ * Libretro Thumbnails repositories. When `refreshIndex` is true, clears the cached
+ * GitHub repo trees and retry cooldowns first.
+ */
+export async function syncLibraryArtwork(options?: {
+  refreshIndex?: boolean;
+}): Promise<ArtworkSyncStatus> {
+  if (artworkSyncStatus.isSyncing) {
+    return getArtworkSyncStatus();
+  }
+
+  artworkSyncStatus.isSyncing = true;
+  artworkSyncStatus.lastSyncStartedAt = Date.now();
+  artworkSyncStatus.totalChecked = 0;
+  artworkSyncStatus.artworkFound = 0;
+  artworkSyncStatus.stillMissing = 0;
+  artworkSyncStatus.missingTitles = [];
+  artworkSyncStatus.errors = [];
+
+  try {
+    if (options?.refreshIndex !== false) {
+      await clearArtworkIndexCache();
+    }
+
+    const allGames = db.select().from(games).all();
+    const candidates = allGames.filter((g) => {
+      if (g.metadataLocked) return false;
+      const hasBox = Boolean(g.boxArtPath && fs.existsSync(g.boxArtPath));
+      const hasCart = Boolean(g.cartArtPath && fs.existsSync(g.cartArtPath));
+      return !hasBox || !hasCart;
+    });
+
+    artworkSyncStatus.totalChecked = candidates.length;
+
+    for (const g of candidates) {
+      try {
+        const cleanedTitle = cleanRomTitle(g.fileName);
+        const meta = matchMetadata(g.systemId, g.crc32, cleanedTitle);
+        const art = await fetchAndCacheArtwork({
+          gameId: g.id,
+          systemId: g.systemId,
+          libretroName: meta?.libretroName || g.title || cleanedTitle,
+          rawFileName: g.fileName,
+        });
+
+        const updates: Partial<typeof games.$inferInsert> = {};
+        let foundNew = false;
+
+        if (art.boxArtPath && art.boxArtPath !== g.boxArtPath) {
+          updates.boxArtPath = art.boxArtPath;
+          foundNew = true;
+        }
+        if (art.cartArtPath && art.cartArtPath !== g.cartArtPath) {
+          updates.cartArtPath = art.cartArtPath;
+          foundNew = true;
+        }
+
+        if (foundNew) {
+          db.update(games).set(updates).where(eq(games.id, g.id)).run();
+          artworkSyncStatus.artworkFound += 1;
+        }
+
+        const finalHasBox = Boolean(updates.boxArtPath || (g.boxArtPath && fs.existsSync(g.boxArtPath)));
+        const finalHasCart = Boolean(updates.cartArtPath || (g.cartArtPath && fs.existsSync(g.cartArtPath)));
+        if (!finalHasBox && !finalHasCart) {
+          artworkSyncStatus.stillMissing += 1;
+          artworkSyncStatus.missingTitles.push(g.title);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        artworkSyncStatus.errors.push(`${g.title}: ${msg}`);
+      }
+    }
+  } finally {
+    artworkSyncStatus.isSyncing = false;
+    artworkSyncStatus.lastSyncCompletedAt = Date.now();
+  }
+
+  return getArtworkSyncStatus();
+}
+

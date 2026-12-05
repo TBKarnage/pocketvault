@@ -60,13 +60,27 @@ export class NostalgistBridge implements EmulatorBridge {
   private volume = 0.85;
   private pressedButtons = new Set<VirtualButton>();
 
-  // Lightweight JS ring buffer for smooth 10-15s rewind on all devices
+  // Lightweight JS ring buffer for smooth ~15s rewind on all devices
   private rewindEnabled = true;
   private rewindRing: Uint8Array[] = [];
   private rewindTimer: number | null = null;
-  private rewindCapturing = false;
-  private stateOpInFlight = false;
-  private readonly maxRewindFrames = 20; // ~13 seconds at 650ms interval
+  private stateOpChain: Promise<unknown> = Promise.resolve();
+  private pendingStateOps = 0;
+  private readonly maxRewindFrames = 15; // ~15 seconds at 1000ms interval
+
+  /**
+   * Serializes all RetroArch state file operations (manual saveState, loadState,
+   * and background rewind snapshots) so concurrent calls never clear or overwrite
+   * each other's shared `.state` file in the Emscripten FS.
+   */
+  private enqueueStateOp<T>(fn: () => Promise<T>): Promise<T> {
+    this.pendingStateOps += 1;
+    const run = this.stateOpChain.then(fn, fn);
+    this.stateOpChain = run.catch(() => {});
+    return run.finally(() => {
+      this.pendingStateOps = Math.max(0, this.pendingStateOps - 1);
+    });
+  }
 
   private getAudioContext(): AudioContext | null {
     if (this.audioContext) return this.audioContext;
@@ -216,7 +230,8 @@ export class NostalgistBridge implements EmulatorBridge {
         size: 'auto',
         respondToGlobalEvents: true,
         retroarchConfig: {
-          savestate_thumbnail_enable: true,
+          // Thumbnails are captured cleanly via canvas/screenshot fallback so saveState never hangs waiting on .state.png
+          savestate_thumbnail_enable: false,
           fastforward_ratio: ffRatio,
           rewind_enable: false, // Handled cleanly via JS ring buffer to stay lightweight on iPad/mobile
           audio_mute_enable: false, // Controlled smoothly via Web Audio master GainNode
@@ -265,42 +280,46 @@ export class NostalgistBridge implements EmulatorBridge {
 
   private startRewindSampler(): void {
     this.stopRewindSampler();
-    if (!this.rewindEnabled) return;
-    this.rewindTimer = window.setInterval(async () => {
-      if (
-        !this.running ||
-        this.paused ||
-        !this.rewindEnabled ||
-        this.rewindCapturing ||
-        this.stateOpInFlight
-      ) {
-        return;
-      }
-      this.rewindCapturing = true;
-      try {
-        const res = await withTimeout(
-          this.instance?.saveState() ?? Promise.reject(new Error('No instance')),
-          1500,
-          'rewind snapshot',
-        );
-        if (res?.state) {
-          const bytes = new Uint8Array(await res.state.arrayBuffer());
-          this.rewindRing.push(bytes);
-          if (this.rewindRing.length > this.maxRewindFrames) {
-            this.rewindRing.shift();
+    if (!this.rewindEnabled || !this.running) return;
+
+    const scheduleNext = () => {
+      if (!this.running || !this.rewindEnabled) return;
+      this.rewindTimer = window.setTimeout(async () => {
+        this.rewindTimer = null;
+        if (!this.running || !this.rewindEnabled) return;
+
+        if (!this.paused && this.pendingStateOps === 0 && this.instance) {
+          try {
+            await this.enqueueStateOp(async () => {
+              if (!this.instance || !this.running || this.paused) return;
+              const res = await withTimeout(
+                this.instance.saveState(),
+                3000,
+                'rewind snapshot',
+              );
+              if (res?.state) {
+                const bytes = new Uint8Array(await res.state.arrayBuffer());
+                this.rewindRing.push(bytes);
+                if (this.rewindRing.length > this.maxRewindFrames) {
+                  this.rewindRing.shift();
+                }
+              }
+            });
+          } catch {
+            // ignore transient frame capture failures
           }
         }
-      } catch {
-        // ignore transient frame capture failures
-      } finally {
-        this.rewindCapturing = false;
-      }
-    }, 650);
+
+        scheduleNext();
+      }, 1000);
+    };
+
+    scheduleNext();
   }
 
   private stopRewindSampler(): void {
     if (this.rewindTimer !== null) {
-      window.clearInterval(this.rewindTimer);
+      window.clearTimeout(this.rewindTimer);
       this.rewindTimer = null;
     }
   }
@@ -332,7 +351,8 @@ export class NostalgistBridge implements EmulatorBridge {
     this.running = false;
     this.paused = false;
     this.fastForwardActive = false;
-    this.stateOpInFlight = false;
+    this.pendingStateOps = 0;
+    this.stateOpChain = Promise.resolve();
     if (this.instance) {
       try {
         this.instance.exit({ removeCanvas: false });
@@ -399,11 +419,13 @@ export class NostalgistBridge implements EmulatorBridge {
     if (!this.instance || !this.running) {
       throw new Error('Emulator is not running');
     }
-    this.stateOpInFlight = true;
-    try {
+    return this.enqueueStateOp(async () => {
+      if (!this.instance || !this.running) {
+        throw new Error('Emulator is not running');
+      }
       const { state, thumbnail } = await withTimeout(
         this.instance.saveState(),
-        3000,
+        8000,
         'saveState',
       );
       const stateBytes = new Uint8Array(await state.arrayBuffer());
@@ -412,22 +434,29 @@ export class NostalgistBridge implements EmulatorBridge {
         thumbBlob = await this.captureScreenshot();
       }
       return { state: stateBytes, thumbnail: thumbBlob };
-    } finally {
-      this.stateOpInFlight = false;
-    }
+    });
   }
 
   async loadState(state: Uint8Array): Promise<void> {
     if (!this.instance || !this.running) {
       throw new Error('Emulator is not running');
     }
-    await this.instance.loadState(new Blob([state.slice().buffer]));
+    await this.enqueueStateOp(async () => {
+      if (!this.instance || !this.running) {
+        throw new Error('Emulator is not running');
+      }
+      await withTimeout(
+        this.instance.loadState(new Blob([state.slice().buffer])),
+        8000,
+        'loadState',
+      );
+    });
   }
 
   async getSram(): Promise<Uint8Array | null> {
     if (!this.instance || !this.running) return null;
     try {
-      const blob = await withTimeout(this.instance.saveSRAM(), 1500, 'saveSRAM');
+      const blob = await withTimeout(this.instance.saveSRAM(), 2000, 'saveSRAM');
       if (!blob || blob.size === 0) return null;
       return new Uint8Array(await blob.arrayBuffer());
     } catch {
@@ -438,16 +467,24 @@ export class NostalgistBridge implements EmulatorBridge {
   async captureScreenshot(): Promise<Blob | null> {
     if (this.instance && this.running) {
       try {
-        const blob = await this.instance.screenshot();
+        const blob = await withTimeout(this.instance.screenshot(), 1200, 'screenshot');
         if (blob && blob.size > 0) return blob;
       } catch {
         // fallback to canvas capture
       }
     }
     if (this.canvas) {
-      return new Promise((resolve) => {
-        this.canvas?.toBlob((blob) => resolve(blob), 'image/png');
-      });
+      try {
+        return await withTimeout(
+          new Promise<Blob | null>((resolve) => {
+            this.canvas?.toBlob((blob) => resolve(blob), 'image/png');
+          }),
+          600,
+          'canvas.toBlob',
+        );
+      } catch {
+        return null;
+      }
     }
     return null;
   }

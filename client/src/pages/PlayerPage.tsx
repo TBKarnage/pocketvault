@@ -2,8 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
+  ChevronDown,
+  ChevronUp,
   FastForward,
   Gamepad2,
+  Loader2,
+  Maximize2,
+  Minimize2,
   Move,
   Pause,
   Play,
@@ -95,7 +100,6 @@ export function PlayerPage({ authData, profile }: PlayerPageProps) {
   const rewindHoldTimer = useRef<number | null>(null);
   const sramHashRef = useRef<string>('');
   const sessionStartRef = useRef<number>(Date.now());
-  const hudTimerRef = useRef<number | null>(null);
   const profileRef = useRef<ProfileDto>(profile);
   profileRef.current = profile;
   const exitingRef = useRef<boolean>(false);
@@ -119,9 +123,14 @@ export function PlayerPage({ authData, profile }: PlayerPageProps) {
   const [fastForward, setFastForward] = useState(false);
   const [audioSuspended, setAudioSuspended] = useState(false);
   const [connectedGamepad, setConnectedGamepad] = useState<string | null>(null);
+  const [exitingState, setExitingState] = useState<{
+    remainingMs: number;
+    totalMs: number;
+  } | null>(null);
 
-  // Drawers & Modals
-  const [hudVisible, setHudVisible] = useState(true);
+  // Fullscreen & Drawers / Modals
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [fullscreenMenuExpanded, setFullscreenMenuExpanded] = useState(false);
   const [showSaves, setShowSaves] = useState(false);
   const [showCheats, setShowCheats] = useState(false);
   const [showVideo, setShowVideo] = useState(false);
@@ -140,37 +149,52 @@ export function PlayerPage({ authData, profile }: PlayerPageProps) {
     [detail, modId],
   );
 
-  // Track window resize & orientation for iPad/mobile adaptive layout
+  // Track window resize, orientation & native fullscreen changes
   useEffect(() => {
     const onResize = () => {
       setViewportDims({ w: window.innerWidth, h: window.innerHeight });
       setOrientation(window.innerHeight > window.innerWidth ? 'portrait' : 'landscape');
     };
+    const onFullscreenChange = () => {
+      const nativeFs = Boolean(document.fullscreenElement);
+      setIsFullscreen(nativeFs);
+      if (!nativeFs) {
+        setFullscreenMenuExpanded(false);
+      }
+    };
     window.addEventListener('resize', onResize);
     window.addEventListener('orientationchange', onResize);
+    document.addEventListener('fullscreenchange', onFullscreenChange);
     return () => {
       window.removeEventListener('resize', onResize);
       window.removeEventListener('orientationchange', onResize);
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
     };
   }, []);
 
-  // Auto-hide top toolbar after 2s of inactivity on desktop / controller mode
-  const bumpHud = useCallback(() => {
-    setHudVisible(true);
-    if (hudTimerRef.current !== null) window.clearTimeout(hudTimerRef.current);
-    hudTimerRef.current = window.setTimeout(() => {
-      if (!showSaves && !showCheats && !showVideo && !showGamepad && !editLayout && !isPaused) {
-        setHudVisible(false);
+  const handleToggleFullscreen = useCallback(async () => {
+    if (!isFullscreen) {
+      setIsFullscreen(true);
+      setFullscreenMenuExpanded(false);
+      try {
+        if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+          await document.documentElement.requestFullscreen();
+        }
+      } catch {
+        // Fallback cleanly to in-app fullscreen (e.g. iOS Safari)
       }
-    }, 2400);
-  }, [editLayout, isPaused, showCheats, showGamepad, showSaves, showVideo]);
-
-  useEffect(() => {
-    bumpHud();
-    return () => {
-      if (hudTimerRef.current !== null) window.clearTimeout(hudTimerRef.current);
-    };
-  }, [bumpHud]);
+    } else {
+      setIsFullscreen(false);
+      setFullscreenMenuExpanded(false);
+      try {
+        if (document.fullscreenElement && document.exitFullscreen) {
+          await document.exitFullscreen();
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }, [isFullscreen]);
 
   // Save preferences debounced to server
   const persistPrefs = useCallback(
@@ -538,7 +562,6 @@ export function PlayerPage({ authData, profile }: PlayerPageProps) {
 
   // Keep latest gamepad hotkey handlers in a ref so GamepadManager is created once per session
   const gamepadHandlersRef = useRef({
-    bumpHud,
     handleFastForwardTrigger,
     handleLoadSave,
     handleRewindHold,
@@ -546,7 +569,6 @@ export function PlayerPage({ authData, profile }: PlayerPageProps) {
     saves,
   });
   gamepadHandlersRef.current = {
-    bumpHud,
     handleFastForwardTrigger,
     handleLoadSave,
     handleRewindHold,
@@ -583,7 +605,6 @@ export function PlayerPage({ authData, profile }: PlayerPageProps) {
           if (slot1) void h.handleLoadSave(slot1);
         } else if (pressed && action === 'OPEN_MENU') {
           setShowSaves((v) => !v);
-          h.bumpHud();
         }
       },
     });
@@ -624,7 +645,6 @@ export function PlayerPage({ authData, profile }: PlayerPageProps) {
         handleRewindHold(true);
       } else if (e.code === 'Escape') {
         e.preventDefault();
-        bumpHud();
         handleTogglePause();
       }
     };
@@ -649,7 +669,7 @@ export function PlayerPage({ authData, profile }: PlayerPageProps) {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [bumpHud, handleFastForwardTrigger, handleRewindHold, handleTogglePause]);
+  }, [handleFastForwardTrigger, handleRewindHold, handleTogglePause]);
 
   // Live video settings changes
   const handleVideoChange = (next: VideoConfig) => {
@@ -683,15 +703,39 @@ export function PlayerPage({ authData, profile }: PlayerPageProps) {
   const handleExitToLibrary = async () => {
     if (exitingRef.current) return;
     exitingRef.current = true;
+
+    const EXIT_SYNC_TIMEOUT_MS = 2000;
+    const startedAt = Date.now();
+    let countdownTimer: number | null = null;
+
+    if (bridgeRef.current?.isRunning()) {
+      setExitingState({ remainingMs: EXIT_SYNC_TIMEOUT_MS, totalMs: EXIT_SYNC_TIMEOUT_MS });
+      countdownTimer = window.setInterval(() => {
+        const elapsed = Date.now() - startedAt;
+        const remaining = Math.max(0, EXIT_SYNC_TIMEOUT_MS - elapsed);
+        setExitingState({ remainingMs: remaining, totalMs: EXIT_SYNC_TIMEOUT_MS });
+      }, 100);
+    }
+
     try {
       if (bridgeRef.current?.isRunning()) {
-        // Best-effort quick sync bounded to 1.5s so leaving a game never hangs
+        // Best-effort quick sync bounded to 2s with visible emulator countdown
         await Promise.race([
           Promise.allSettled([syncSramNow(), captureAutosave()]),
-          new Promise<void>((resolve) => window.setTimeout(resolve, 1500)),
+          new Promise<void>((resolve) => window.setTimeout(resolve, EXIT_SYNC_TIMEOUT_MS)),
         ]);
       }
     } finally {
+      if (countdownTimer !== null) {
+        window.clearInterval(countdownTimer);
+      }
+      if (document.fullscreenElement && document.exitFullscreen) {
+        try {
+          await document.exitFullscreen();
+        } catch {
+          // ignore
+        }
+      }
       try {
         await bridgeRef.current?.exit();
       } catch {
@@ -712,9 +756,10 @@ export function PlayerPage({ authData, profile }: PlayerPageProps) {
 
   const canvasBoxStyle = useMemo<React.CSSProperties>(() => {
     const isPortraitHandheld = showTouchControls && orientation === 'portrait';
-    const availW = viewportDims.w * layout.viewportScale * (isPortraitHandheld ? 0.96 : 0.94);
-    const availH =
-      viewportDims.h * layout.viewportScale * (isPortraitHandheld ? 0.44 : 0.88);
+    const headerReserve = isFullscreen ? 0 : 60;
+    const usableH = Math.max(160, viewportDims.h - headerReserve);
+    const availW = viewportDims.w * layout.viewportScale * (isPortraitHandheld ? 0.96 : 0.95);
+    const availH = usableH * layout.viewportScale * (isPortraitHandheld ? 0.46 : 0.92);
 
     if (video.scalingMode === 'fill') {
       return {
@@ -738,6 +783,7 @@ export function PlayerPage({ authData, profile }: PlayerPageProps) {
       height: `${Math.max(144, Math.round(nativeH * scale))}px`,
     };
   }, [
+    isFullscreen,
     layout.viewportScale,
     nativeH,
     nativeW,
@@ -755,10 +801,11 @@ export function PlayerPage({ authData, profile }: PlayerPageProps) {
         ? 'pv-filter-gba-color'
         : '';
 
+  const showFullHeader = !isFullscreen || fullscreenMenuExpanded || editLayout || Boolean(bootError);
+
   return (
     <div
       className="pv-player-root flex flex-col bg-[#060a14]"
-      onMouseMove={bumpHud}
       onPointerDown={() => {
         if (audioSuspended) {
           void bridgeRef.current?.unlockAudio().then((ok) => {
@@ -783,85 +830,231 @@ export function PlayerPage({ authData, profile }: PlayerPageProps) {
         </defs>
       </svg>
 
-      {/* Auto-Hiding Top Toolbar */}
-      <header
-        className={`fixed inset-x-0 top-0 z-40 flex items-center justify-between gap-2 bg-gradient-to-b from-slate-950/95 via-slate-950/75 to-transparent px-3 py-2.5 transition-opacity duration-300 sm:px-5 ${
-          hudVisible || editLayout || isPaused || Boolean(bootError)
-            ? 'opacity-100'
-            : 'pointer-events-none opacity-0'
-        }`}
-        style={{ paddingTop: 'max(0.6rem, env(safe-area-inset-top))' }}
-      >
-        <div className="flex min-w-0 items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void handleExitToLibrary()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700/70 bg-slate-900/90 px-3 py-1.5 text-xs font-bold text-slate-100 hover:bg-slate-800"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            <span className="hidden sm:inline">Library</span>
-          </button>
+      {/* Top Toolbar: Always visible in normal mode; overlay when expanded in fullscreen */}
+      {showFullHeader ? (
+        <header
+          className={`${
+            isFullscreen
+              ? 'fixed inset-x-0 top-0 z-40 bg-gradient-to-b from-slate-950/95 via-slate-950/85 to-slate-950/60 backdrop-blur-md'
+              : 'relative z-40 shrink-0 border-b border-slate-800/80 bg-slate-950/95'
+          } flex items-center justify-between gap-2 px-3 py-2 sm:px-5`}
+          style={{ paddingTop: 'max(0.5rem, env(safe-area-inset-top))' }}
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              type="button"
+              disabled={exitingState !== null}
+              onClick={() => void handleExitToLibrary()}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700/70 bg-slate-900/90 px-3 py-1.5 text-xs font-bold text-slate-100 hover:bg-slate-800 disabled:opacity-60"
+            >
+              {exitingState ? (
+                <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />
+              ) : (
+                <ArrowLeft className="h-4 w-4" />
+              )}
+              <span className="hidden sm:inline">{exitingState ? 'Saving...' : 'Library'}</span>
+            </button>
 
-          <div className="min-w-0">
-            <p className="truncate text-xs font-bold text-white sm:text-sm">
-              {detail?.game.title || 'Loading...'}
-            </p>
-            <div className="flex items-center gap-1.5 text-[10px] text-slate-400">
-              <span>{profile.displayName}</span>
-              {activeMod && (
-                <span className="rounded bg-fuchsia-600/80 px-1.5 py-0.2 font-bold text-white">
-                  {activeMod.name}
-                </span>
-              )}
-              {connectedGamepad && (
-                <span className="hidden rounded bg-emerald-900/70 px-1.5 text-emerald-300 sm:inline">
-                  Gamepad Active
-                </span>
-              )}
+            <div className="min-w-0">
+              <p className="truncate text-xs font-bold text-white sm:text-sm">
+                {detail?.game.title || 'Loading...'}
+              </p>
+              <div className="flex items-center gap-1.5 text-[10px] text-slate-400">
+                <span>{profile.displayName}</span>
+                {activeMod && (
+                  <span className="rounded bg-fuchsia-600/80 px-1.5 py-0.2 font-bold text-white">
+                    {activeMod.name}
+                  </span>
+                )}
+                {connectedGamepad && (
+                  <span className="hidden rounded bg-emerald-900/70 px-1.5 text-emerald-300 sm:inline">
+                    Gamepad Active
+                  </span>
+                )}
+              </div>
             </div>
           </div>
-        </div>
 
-        {/* Emulator Action Controls */}
-        <div className="flex items-center gap-1.5">
+          {/* Emulator Action Controls */}
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleTogglePause}
+              className={`rounded-xl border p-2 text-xs transition ${
+                isPaused
+                  ? 'border-indigo-500 bg-indigo-600 text-white'
+                  : 'border-slate-700/70 bg-slate-900/90 text-slate-200 hover:bg-slate-800'
+              }`}
+              title={isPaused ? 'Resume' : 'Pause'}
+            >
+              {isPaused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleFastForwardTrigger(true)}
+              className={`hidden items-center gap-1 rounded-xl border px-2.5 py-2 text-xs font-bold sm:inline-flex ${
+                fastForward
+                  ? 'border-indigo-500 bg-indigo-600 text-white'
+                  : 'border-slate-700/70 bg-slate-900/90 text-slate-200 hover:bg-slate-800'
+              }`}
+              title="Fast-Forward"
+            >
+              <FastForward className="h-3.5 w-3.5" /> {video.fastForwardSpeed}×
+            </button>
+
+            {video.rewindEnabled && (
+              <button
+                type="button"
+                onPointerDown={() => handleRewindHold(true)}
+                onPointerUp={() => handleRewindHold(false)}
+                onPointerLeave={() => handleRewindHold(false)}
+                className="hidden items-center gap-1 rounded-xl border border-slate-700/70 bg-slate-900/90 px-2.5 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800 active:bg-amber-600 sm:inline-flex"
+                title="Hold to Rewind"
+              >
+                <Rewind className="h-3.5 w-3.5" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                void syncSramNow();
+                void refreshSavesList();
+                setShowSaves(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700/70 bg-slate-900/90 px-2.5 py-2 text-xs font-semibold text-slate-100 hover:bg-slate-800"
+              title="Save States"
+            >
+              <Save className="h-4 w-4 text-indigo-400" />
+              <span className="hidden md:inline">Saves</span>
+            </button>
+
+            {canUseCheats && (
+              <button
+                type="button"
+                onClick={() => setShowCheats(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700/70 bg-slate-900/90 px-2.5 py-2 text-xs font-semibold text-slate-100 hover:bg-slate-800"
+                title="Live Cheats"
+              >
+                <Sparkles className="h-4 w-4 text-amber-400" />
+                <span className="hidden md:inline">Cheats</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowGamepad(true)}
+              className="rounded-xl border border-slate-700/70 bg-slate-900/90 p-2 text-slate-200 hover:bg-slate-800"
+              title="Controller Remapper"
+            >
+              <Gamepad2 className="h-4 w-4" />
+            </button>
+
+            {canEditLayout && (
+              <button
+                type="button"
+                onClick={() => setEditLayout((v) => !v)}
+                className={`rounded-xl border p-2 transition ${
+                  editLayout
+                    ? 'border-indigo-400 bg-indigo-600 text-white'
+                    : 'border-slate-700/70 bg-slate-900/90 text-slate-200 hover:bg-slate-800'
+                }`}
+                title="Edit Touch & Screen Layout"
+              >
+                <Move className="h-4 w-4" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowVideo(true)}
+              className="rounded-xl border border-slate-700/70 bg-slate-900/90 p-2 text-slate-200 hover:bg-slate-800"
+              title="Display, Shaders & Audio"
+            >
+              <SlidersHorizontal className="h-4 w-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const nextMuted = !video.muted;
+                handleVideoChange({
+                  ...video,
+                  muted: nextMuted,
+                  volume: !nextMuted && video.volume === 0 ? 0.5 : video.volume,
+                });
+              }}
+              className="rounded-xl border border-slate-700/70 bg-slate-900/90 p-2 text-slate-200 hover:bg-slate-800"
+              title={video.muted ? 'Unmute' : 'Mute'}
+            >
+              {video.muted ? <VolumeX className="h-4 w-4 text-rose-400" /> : <Volume2 className="h-4 w-4" />}
+            </button>
+
+            {isFullscreen && !editLayout && !bootError && (
+              <button
+                type="button"
+                onClick={() => setFullscreenMenuExpanded(false)}
+                className="rounded-xl border border-slate-700/70 bg-slate-900/90 p-2 text-slate-200 hover:bg-slate-800"
+                title="Collapse to Condensed Menu"
+              >
+                <ChevronUp className="h-4 w-4" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => void handleToggleFullscreen()}
+              className={`rounded-xl border p-2 transition ${
+                isFullscreen
+                  ? 'border-indigo-400 bg-indigo-600 text-white'
+                  : 'border-slate-700/70 bg-slate-900/90 text-slate-200 hover:bg-slate-800'
+              }`}
+              title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+            >
+              {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+            </button>
+          </div>
+        </header>
+      ) : (
+        /* Condensed Floating Pill Menu in Fullscreen Mode */
+        <div
+          className="fixed right-3 top-2.5 z-40 flex items-center gap-1 rounded-full border border-slate-700/70 bg-slate-950/80 px-2 py-1 shadow-xl backdrop-blur-md"
+          style={{ top: 'max(0.6rem, env(safe-area-inset-top))' }}
+        >
+          <button
+            type="button"
+            onClick={() => setFullscreenMenuExpanded(true)}
+            className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-bold text-slate-200 hover:bg-slate-800 hover:text-white"
+            title="Show Full Menu"
+          >
+            <ChevronDown className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Menu</span>
+          </button>
+
+          <div className="h-3.5 w-px bg-slate-700/80" />
+
           <button
             type="button"
             onClick={handleTogglePause}
-            className={`rounded-xl border p-2 text-xs transition ${
-              isPaused
-                ? 'border-indigo-500 bg-indigo-600 text-white'
-                : 'border-slate-700/70 bg-slate-900/90 text-slate-200 hover:bg-slate-800'
+            className={`rounded-full p-1.5 transition ${
+              isPaused ? 'bg-indigo-600 text-white' : 'text-slate-200 hover:bg-slate-800'
             }`}
             title={isPaused ? 'Resume' : 'Pause'}
           >
-            {isPaused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
+            {isPaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
           </button>
 
           <button
             type="button"
             onClick={() => handleFastForwardTrigger(true)}
-            className={`hidden items-center gap-1 rounded-xl border px-2.5 py-2 text-xs font-bold sm:inline-flex ${
-              fastForward
-                ? 'border-indigo-500 bg-indigo-600 text-white'
-                : 'border-slate-700/70 bg-slate-900/90 text-slate-200 hover:bg-slate-800'
+            className={`rounded-full p-1.5 transition ${
+              fastForward ? 'bg-indigo-600 text-white' : 'text-slate-200 hover:bg-slate-800'
             }`}
-            title="Fast-Forward"
+            title={`Fast-Forward (${video.fastForwardSpeed}×)`}
           >
-            <FastForward className="h-3.5 w-3.5" /> {video.fastForwardSpeed}×
+            <FastForward className="h-3.5 w-3.5" />
           </button>
-
-          {video.rewindEnabled && (
-            <button
-              type="button"
-              onPointerDown={() => handleRewindHold(true)}
-              onPointerUp={() => handleRewindHold(false)}
-              onPointerLeave={() => handleRewindHold(false)}
-              className="hidden items-center gap-1 rounded-xl border border-slate-700/70 bg-slate-900/90 px-2.5 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800 active:bg-amber-600 sm:inline-flex"
-              title="Hold to Rewind"
-            >
-              <Rewind className="h-3.5 w-3.5" />
-            </button>
-          )}
 
           <button
             type="button"
@@ -870,56 +1063,10 @@ export function PlayerPage({ authData, profile }: PlayerPageProps) {
               void refreshSavesList();
               setShowSaves(true);
             }}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700/70 bg-slate-900/90 px-2.5 py-2 text-xs font-semibold text-slate-100 hover:bg-slate-800"
+            className="rounded-full p-1.5 text-indigo-300 hover:bg-slate-800 hover:text-indigo-200"
             title="Save States"
           >
-            <Save className="h-4 w-4 text-indigo-400" />
-            <span className="hidden md:inline">Saves</span>
-          </button>
-
-          {canUseCheats && (
-            <button
-              type="button"
-              onClick={() => setShowCheats(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700/70 bg-slate-900/90 px-2.5 py-2 text-xs font-semibold text-slate-100 hover:bg-slate-800"
-              title="Live Cheats"
-            >
-              <Sparkles className="h-4 w-4 text-amber-400" />
-              <span className="hidden md:inline">Cheats</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setShowGamepad(true)}
-            className="rounded-xl border border-slate-700/70 bg-slate-900/90 p-2 text-slate-200 hover:bg-slate-800"
-            title="Controller Remapper"
-          >
-            <Gamepad2 className="h-4 w-4" />
-          </button>
-
-          {canEditLayout && (
-            <button
-              type="button"
-              onClick={() => setEditLayout((v) => !v)}
-              className={`rounded-xl border p-2 transition ${
-                editLayout
-                  ? 'border-indigo-400 bg-indigo-600 text-white'
-                  : 'border-slate-700/70 bg-slate-900/90 text-slate-200 hover:bg-slate-800'
-              }`}
-              title="Edit Touch & Screen Layout"
-            >
-              <Move className="h-4 w-4" />
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setShowVideo(true)}
-            className="rounded-xl border border-slate-700/70 bg-slate-900/90 p-2 text-slate-200 hover:bg-slate-800"
-            title="Display, Shaders & Audio"
-          >
-            <SlidersHorizontal className="h-4 w-4" />
+            <Save className="h-3.5 w-3.5" />
           </button>
 
           <button
@@ -932,13 +1079,22 @@ export function PlayerPage({ authData, profile }: PlayerPageProps) {
                 volume: !nextMuted && video.volume === 0 ? 0.5 : video.volume,
               });
             }}
-            className="rounded-xl border border-slate-700/70 bg-slate-900/90 p-2 text-slate-200 hover:bg-slate-800"
+            className="rounded-full p-1.5 text-slate-200 hover:bg-slate-800"
             title={video.muted ? 'Unmute' : 'Mute'}
           >
-            {video.muted ? <VolumeX className="h-4 w-4 text-rose-400" /> : <Volume2 className="h-4 w-4" />}
+            {video.muted ? <VolumeX className="h-3.5 w-3.5 text-rose-400" /> : <Volume2 className="h-3.5 w-3.5" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleToggleFullscreen()}
+            className="rounded-full p-1.5 text-slate-200 hover:bg-slate-800"
+            title="Exit Fullscreen"
+          >
+            <Minimize2 className="h-3.5 w-3.5" />
           </button>
         </div>
-      </header>
+      )}
 
       {/* iOS Safari Tap-to-Unmute Banner */}
       {audioSuspended && isBooted && (
@@ -955,11 +1111,56 @@ export function PlayerPage({ authData, profile }: PlayerPageProps) {
         </button>
       )}
 
+      {/* PocketVault Emulator Exit-Saving Overlay (distinct from in-game UI) */}
+      {exitingState && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-xs rounded-2xl border border-indigo-500/40 bg-slate-900/95 p-5 text-center shadow-2xl">
+            <div className="mx-auto inline-flex items-center gap-1.5 rounded-full border border-indigo-500/40 bg-indigo-950/70 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-indigo-300">
+              <Save className="h-3 w-3" /> PocketVault Emulator
+            </div>
+
+            <div className="mt-4 flex items-center justify-center">
+              <Loader2 className="h-7 w-7 animate-spin text-indigo-400" />
+            </div>
+
+            <p className="mt-3 text-sm font-bold text-white">Saving emulator state...</p>
+            <p className="mt-1 text-xs text-slate-400">
+              Syncing auto-save &amp; battery data before returning to Library
+            </p>
+
+            <div className="mt-4 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+              <div
+                className="h-full rounded-full bg-indigo-500 transition-[width] duration-100 ease-linear"
+                style={{
+                  width: `${Math.min(
+                    100,
+                    Math.max(
+                      8,
+                      Math.round(
+                        ((exitingState.totalMs - exitingState.remainingMs) / exitingState.totalMs) *
+                          100,
+                      ),
+                    ),
+                  )}%`,
+                }}
+              />
+            </div>
+
+            <p className="mt-2 font-mono text-[11px] font-semibold text-slate-300">
+              Returning in {(exitingState.remainingMs / 1000).toFixed(1)}s
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Emulator Canvas Viewport */}
       <div
-        onClick={bumpHud}
         className={`relative flex flex-1 items-center justify-center ${
-          showTouchControls && orientation === 'portrait' ? 'items-start pt-14' : 'items-center'
+          showTouchControls && orientation === 'portrait'
+            ? isFullscreen
+              ? 'items-start pt-12'
+              : 'items-start pt-3'
+            : 'items-center'
         }`}
       >
         <div
