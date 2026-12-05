@@ -4,8 +4,8 @@ services:
     container_name: pocketvault
     restart: unless-stopped
     ports:
-      # Bind to localhost when fronting with Nginx or cloudflared on the same host
-      - "127.0.0.1:3080:3000"
+      # Set BIND_HOST=127.0.0.1 in .env if reverse proxy/cloudflared runs on the same host
+      - "${BIND_HOST:-0.0.0.0}:3080:3000"
     environment:
       NODE_ENV: production
       PORT: 3000
