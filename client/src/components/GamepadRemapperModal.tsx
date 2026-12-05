@@ -1,0 +1,226 @@
+import { useEffect, useState } from 'react';
+import { Gamepad2, RotateCcw, X } from 'lucide-react';
+import type { HotkeyAction, SystemDefinition, VirtualButton } from '@shared/systems.config';
+import {
+  DEFAULT_GAMEPAD_MAP,
+  type GamepadMapConfig,
+} from '../store/useAppStore';
+import { formatGamepadBinding, type GamepadManager } from '../emulator/GamepadManager';
+
+interface GamepadRemapperModalProps {
+  system: SystemDefinition;
+  gamepadName: string | null;
+  manager: GamepadManager | null;
+  config: GamepadMapConfig;
+  onSave: (next: GamepadMapConfig) => void;
+  onClose: () => void;
+}
+
+type BindTarget = VirtualButton | HotkeyAction;
+
+const HOTKEY_LABELS: Array<{ id: HotkeyAction; label: string }> = [
+  { id: 'FAST_FORWARD', label: 'Fast-Forward' },
+  { id: 'REWIND', label: 'Rewind' },
+  { id: 'QUICK_SAVE', label: 'Quick Save (Slot 1)' },
+  { id: 'QUICK_LOAD', label: 'Quick Load (Slot 1)' },
+  { id: 'OPEN_MENU', label: 'Open Pause Menu' },
+];
+
+export function GamepadRemapperModal({
+  system,
+  gamepadName,
+  manager,
+  config,
+  onSave,
+  onClose,
+}: GamepadRemapperModalProps) {
+  const [draft, setDraft] = useState<GamepadMapConfig>(config);
+  const [listeningFor, setListeningFor] = useState<BindTarget | null>(null);
+
+  useEffect(() => {
+    return () => {
+      manager?.cancelCapture();
+    };
+  }, [manager]);
+
+  const startCapture = async (target: BindTarget) => {
+    if (!manager) return;
+    setListeningFor(target);
+    try {
+      const binding = await manager.captureNextInput();
+      setDraft((prev) => ({
+        ...prev,
+        buttons: {
+          ...prev.buttons,
+          [target]: binding,
+        },
+      }));
+    } finally {
+      setListeningFor(null);
+    }
+  };
+
+  const handleSave = () => {
+    onSave(draft);
+    onClose();
+  };
+
+  return (
+    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
+      <div className="flex max-h-[90dvh] w-full max-w-lg flex-col rounded-2xl border border-slate-700/80 bg-slate-900 shadow-2xl">
+        <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
+          <div className="flex items-center gap-2.5">
+            <Gamepad2 className="h-5 w-5 text-indigo-400" />
+            <div>
+              <h2 className="text-base font-bold text-white">Controller Mapping</h2>
+              <p className="text-xs text-slate-400">
+                {gamepadName
+                  ? `Connected: ${gamepadName}`
+                  : 'Connect any Xbox, PlayStation, Switch, 8BitDo, or Backbone controller and press a button'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <div className="flex-1 space-y-5 overflow-y-auto p-5">
+          {/* Analog Stick -> D-Pad & Deadzone */}
+          <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/50 p-3.5">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm font-semibold text-white">Analog Stick → D-Pad</p>
+                <p className="text-xs text-slate-400">Use left analog stick for directional input</p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={draft.analogToDpad}
+                onClick={() => setDraft((p) => ({ ...p, analogToDpad: !p.analogToDpad }))}
+                className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+                  draft.analogToDpad ? 'bg-indigo-500' : 'bg-slate-700'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                    draft.analogToDpad ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <span className="text-xs font-medium text-slate-300">Stick Deadzone</span>
+              <input
+                type="range"
+                min={5}
+                max={60}
+                value={Math.round(draft.deadzone * 100)}
+                onChange={(e) =>
+                  setDraft((p) => ({ ...p, deadzone: Number(e.target.value) / 100 }))
+                }
+                className="flex-1 accent-indigo-500"
+              />
+              <span className="w-10 text-right font-mono text-xs text-slate-300">
+                {draft.deadzone.toFixed(2)}
+              </span>
+            </div>
+          </div>
+
+          {/* System Buttons */}
+          <div>
+            <p className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">
+              {system.name} Controls
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              {system.buttons.map((btn) => {
+                const isListening = listeningFor === btn;
+                return (
+                  <button
+                    key={btn}
+                    type="button"
+                    onClick={() => void startCapture(btn)}
+                    className={`flex items-center justify-between rounded-xl border px-3 py-2 text-left transition ${
+                      isListening
+                        ? 'border-amber-400 bg-amber-950/40 text-amber-200 animate-pulse'
+                        : 'border-slate-800 bg-slate-950/50 text-slate-200 hover:border-indigo-500/60'
+                    }`}
+                  >
+                    <span className="text-xs font-bold">{btn}</span>
+                    <span className="truncate pl-2 font-mono text-[11px] text-slate-400">
+                      {isListening
+                        ? 'Press button...'
+                        : formatGamepadBinding(draft.buttons[btn])}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Hotkeys */}
+          <div>
+            <p className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">
+              Emulator Hotkeys
+            </p>
+            <div className="space-y-2">
+              {HOTKEY_LABELS.map((hk) => {
+                const isListening = listeningFor === hk.id;
+                return (
+                  <button
+                    key={hk.id}
+                    type="button"
+                    onClick={() => void startCapture(hk.id)}
+                    className={`flex w-full items-center justify-between rounded-xl border px-3.5 py-2 text-left transition ${
+                      isListening
+                        ? 'border-amber-400 bg-amber-950/40 text-amber-200 animate-pulse'
+                        : 'border-slate-800 bg-slate-950/50 text-slate-200 hover:border-indigo-500/60'
+                    }`}
+                  >
+                    <span className="text-xs font-semibold">{hk.label}</span>
+                    <span className="font-mono text-[11px] text-slate-400">
+                      {isListening
+                        ? 'Press button...'
+                        : formatGamepadBinding(draft.buttons[hk.id])}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between border-t border-slate-800 px-5 py-3.5">
+          <button
+            type="button"
+            onClick={() => setDraft(DEFAULT_GAMEPAD_MAP)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+          >
+            <RotateCcw className="h-3.5 w-3.5" /> Reset Defaults
+          </button>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg px-3.5 py-1.5 text-xs font-medium text-slate-400 hover:text-white"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleSave}
+              className="rounded-lg bg-indigo-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
+            >
+              Save Mapping
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

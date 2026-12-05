@@ -1,0 +1,16 @@
+{
+  "name": "pocketvault",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Self-hosted, Dockerized web emulator for Game Boy, Game Boy Color, and Game Boy Advance",
+  "scripts": {
+    "dev": "concurrently -n server,client -c cyan,magenta \"npm run dev --prefix server\" \"npm run dev --prefix client\"",
+    "build": "npm run build --prefix server && npm run build --prefix client",
+    "typecheck": "npm run typecheck --prefix server && npm run typecheck --prefix client",
+    "verify": "./server/node_modules/.bin/tsx scripts/verify-patchers.ts && node scripts/verify-e2e.mjs",
+    "install:all": "npm install --prefix server && npm install --prefix client"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

@@ -1,0 +1,105 @@
+@import "tailwindcss";
+
+:root {
+  --pv-bg: #0b1120;
+  --pv-surface: #111827;
+  --pv-surface-elevated: #1a2335;
+  --pv-border: rgba(148, 163, 184, 0.14);
+  --pv-gba: #6366f1;
+  --pv-gbc: #14b8a6;
+  --pv-gb: #8b9b56;
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  min-height: 100dvh;
+  background-color: var(--pv-bg);
+  color: #f1f5f9;
+  font-family:
+    -apple-system,
+    BlinkMacSystemFont,
+    "SF Pro Text",
+    "Segoe UI",
+    Roboto,
+    Helvetica,
+    Arial,
+    sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Emulator viewport full-lock for iPadOS / Mobile Safari */
+.pv-player-root {
+  position: fixed;
+  inset: 0;
+  height: 100dvh;
+  width: 100vw;
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+
+.pv-touch-control {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* Crisp pixel rendering for retro canvas */
+.pv-canvas-pixelated {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+/* Authentic LCD subpixel scanline grid overlay */
+.pv-lcd-grid-overlay {
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, rgba(0, 0, 0, 0.24) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(0, 0, 0, 0.28) 1px, transparent 1px);
+  background-size: 3px 3px;
+  mix-blend-mode: multiply;
+}
+
+/* Subtle LCD shadow mask sheen */
+.pv-lcd-grid-overlay::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 50% 45%, transparent 65%, rgba(0, 0, 0, 0.26) 100%);
+}
+
+/* Classic DMG olive-green screen tint */
+.pv-filter-dmg {
+  filter: grayscale(1) sepia(0.75) hue-rotate(38deg) saturate(1.65) contrast(1.08) brightness(0.96);
+}
+
+/* GBA color correction (reduces oversaturation meant for non-backlit original LCD) */
+.pv-filter-gba-color {
+  filter: url(#pv-gba-color-correction);
+}
+
+/* Smooth custom scrollbars for drawers and gallery */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.4);
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.4);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.6);
+}

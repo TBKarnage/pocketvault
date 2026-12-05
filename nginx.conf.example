@@ -1,0 +1,23 @@
+# Reverse Proxy (Nginx) configuration for PocketVault
+# Preserves Cloudflare Access headers and sets required COOP/COEP headers for WASM SharedArrayBuffer.
+
+server {
+    listen 80;
+    server_name play.yourdomain.com;
+
+    location / {
+        proxy_pass http://127.0.0.1:3080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # Preserve Cloudflare Access identity headers
+        proxy_set_header Cf-Access-Jwt-Assertion $http_cf_access_jwt_assertion;
+        proxy_set_header Cf-Access-Authenticated-User-Email $http_cf_access_authenticated_user_email;
+
+        # Required for WASM SharedArrayBuffer + large mod/save uploads
+        add_header Cross-Origin-Opener-Policy "same-origin" always;
+        add_header Cross-Origin-Embedder-Policy "require-corp" always;
+        client_max_body_size 64M;
+    }
+}

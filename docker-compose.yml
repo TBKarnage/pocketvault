@@ -1,0 +1,32 @@
+services:
+  pocketvault:
+    build: .
+    container_name: pocketvault
+    restart: unless-stopped
+    ports:
+      # Bind to localhost when fronting with Nginx or cloudflared on the same host
+      - "127.0.0.1:3080:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      ROMS_DIR: /roms
+      MODS_DIR: /mods
+      SAVES_DIR: /saves
+      DATA_DIR: /data
+
+      # Cloudflare Access Zero Trust Verification
+      # Use 'cloudflare' in production, or 'dev' for local LAN testing
+      AUTH_MODE: ${AUTH_MODE:-cloudflare}
+      CF_TEAM_DOMAIN: ${CF_TEAM_DOMAIN:-https://your-team.cloudflareaccess.com}
+      CF_AUD_TAG: ${CF_AUD_TAG:-your-cloudflare-access-aud-tag}
+      ADMIN_EMAILS: ${ADMIN_EMAILS:-admin@example.com}
+      DEV_USER_EMAIL: ${DEV_USER_EMAIL:-admin@pocketvault.local}
+
+      # Auto-scan ROMs on startup and every 6 hours
+      SCAN_ON_STARTUP: "true"
+      SCAN_INTERVAL_MINUTES: "360"
+    volumes:
+      - ${HOST_ROMS_PATH:-/mnt/roms}:/roms:ro   # Network SMB/NFS share (strictly read-only)
+      - ./data/mods:/mods                       # Uploaded .ips/.bps/.ups/.xdelta patches
+      - ./data/saves:/saves                     # Per-profile .sav, .state, and PNG thumbnails
+      - ./data/db:/data                         # SQLite DB, cached box/cart art, cheat DB

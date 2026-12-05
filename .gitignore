@@ -1,0 +1,41 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Local runtime data & Docker volume mounts
+/.local-data/
+/data/
+/roms/
+/mods/
+/saves/
+
+# SQLite databases
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# ROMs, saves, save states & mod patches (never commit copyrighted ROMs or user saves)
+*.gb
+*.gbc
+*.gba
+*.sav
+*.srm
+*.state
+*.ips
+*.bps
+*.ups
+*.xdelta
+*.vcdiff
+
+# OS & logs
+.DS_Store
+Thumbs.db
+*.log

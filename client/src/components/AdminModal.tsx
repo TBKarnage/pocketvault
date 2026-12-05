@@ -1,0 +1,530 @@
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  Download,
+  HardDrive,
+  Lock,
+  Plus,
+  RefreshCw,
+  ScrollText,
+  Shield,
+  Trash2,
+  Users,
+  X,
+} from 'lucide-react';
+import { api, type ProfileDto } from '../api/client';
+import { useAppStore } from '../store/useAppStore';
+import { ACCENT_COLORS, AVATAR_OPTIONS, ProfileAvatar } from './ProfileAvatar';
+import { formatRelativeTime } from './SavesDrawer';
+
+interface AdminModalProps {
+  profiles: ProfileDto[];
+  onClose: () => void;
+}
+
+export function AdminModal({ profiles, onClose }: AdminModalProps) {
+  const queryClient = useQueryClient();
+  const addToast = useAppStore((s) => s.addToast);
+  const [tab, setTab] = useState<'profiles' | 'library' | 'audit'>('profiles');
+
+  // Profile editor state
+  const [editingId, setEditingId] = useState<string | 'new' | null>(null);
+  const [displayName, setDisplayName] = useState('');
+  const [avatarKey, setAvatarKey] = useState<string>('gba');
+  const [accentColor, setAccentColor] = useState<string>(ACCENT_COLORS[0]);
+  const [isKidLocked, setIsKidLocked] = useState(false);
+  const [allowCheatsWhenLocked, setAllowCheatsWhenLocked] = useState(true);
+  const [storageMode, setStorageMode] = useState<'server' | 'local' | 'hybrid'>('server');
+  const [pin, setPin] = useState('');
+  const [clearPin, setClearPin] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [scanning, setScanning] = useState(false);
+
+  const { data: stats, refetch: refetchStats } = useQuery({
+    queryKey: ['adminStats'],
+    queryFn: api.getAdminStats,
+    enabled: tab === 'library',
+  });
+
+  const { data: auditData } = useQuery({
+    queryKey: ['adminAudit'],
+    queryFn: api.getAdminAudit,
+    enabled: tab === 'audit',
+  });
+
+  const openNewProfile = () => {
+    setEditingId('new');
+    setDisplayName('');
+    setAvatarKey('star');
+    setAccentColor(ACCENT_COLORS[2]);
+    setIsKidLocked(false);
+    setAllowCheatsWhenLocked(true);
+    setStorageMode('server');
+    setPin('');
+    setClearPin(false);
+  };
+
+  const openEditProfile = (p: ProfileDto) => {
+    setEditingId(p.id);
+    setDisplayName(p.displayName);
+    setAvatarKey(p.avatarKey);
+    setAccentColor(p.accentColor);
+    setIsKidLocked(p.isKidLocked);
+    setAllowCheatsWhenLocked(p.allowCheatsWhenLocked);
+    setStorageMode(p.storageMode);
+    setPin('');
+    setClearPin(false);
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!displayName.trim()) return;
+    if (pin && !/^\d{4}$/.test(pin)) {
+      addToast({ type: 'error', title: 'PIN must be exactly 4 digits' });
+      return;
+    }
+
+    setSaving(true);
+    try {
+      if (editingId === 'new') {
+        await api.createProfile({
+          displayName: displayName.trim(),
+          avatarKey,
+          accentColor,
+          isKidLocked,
+          allowCheatsWhenLocked,
+          storageMode,
+          pin: pin || null,
+        });
+        addToast({ type: 'success', title: 'Family profile created', detail: displayName.trim() });
+      } else if (editingId) {
+        await api.updateProfile(editingId, {
+          displayName: displayName.trim(),
+          avatarKey,
+          accentColor,
+          isKidLocked,
+          allowCheatsWhenLocked,
+          storageMode,
+          pin: pin || undefined,
+          clearPin,
+        });
+        addToast({ type: 'success', title: 'Profile updated', detail: displayName.trim() });
+      }
+      setEditingId(null);
+      await queryClient.invalidateQueries({ queryKey: ['authMe'] });
+    } catch (err) {
+      addToast({
+        type: 'error',
+        title: 'Could not save profile',
+        detail: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteProfile = async (p: ProfileDto) => {
+    if (!window.confirm(`Delete profile "${p.displayName}" and its server save metadata?`)) {
+      return;
+    }
+    try {
+      await api.deleteProfile(p.id);
+      await queryClient.invalidateQueries({ queryKey: ['authMe'] });
+      addToast({ type: 'info', title: 'Profile deleted', detail: p.displayName });
+    } catch (err) {
+      addToast({
+        type: 'error',
+        title: 'Delete failed',
+        detail: err instanceof Error ? err.message : undefined,
+      });
+    }
+  };
+
+  const handleTriggerScan = async () => {
+    setScanning(true);
+    try {
+      const res = await api.triggerScan(true);
+      await refetchStats();
+      await queryClient.invalidateQueries({ queryKey: ['games'] });
+      await queryClient.invalidateQueries({ queryKey: ['systems'] });
+      addToast({
+        type: 'success',
+        title: 'ROM Library Scan Complete',
+        detail: `${res.status.filesFound} files · +${res.status.gamesAdded} added · ${res.status.gamesUpdated} updated`,
+      });
+    } catch (err) {
+      addToast({
+        type: 'error',
+        title: 'Scan failed',
+        detail: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <div
+        className="flex max-h-[90dvh] w-full max-w-2xl flex-col rounded-2xl border border-slate-700/80 bg-slate-900 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
+          <div className="flex items-center gap-2.5">
+            <Shield className="h-5 w-5 text-indigo-400" />
+            <h2 className="text-base font-bold text-white">Manage Profiles & Library</h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Tabs */}
+        <div className="flex gap-1 border-b border-slate-800 px-5 pt-2">
+          {[
+            { id: 'profiles', label: 'Family Profiles', Icon: Users },
+            { id: 'library', label: 'ROM Scanner & Storage', Icon: HardDrive },
+            { id: 'audit', label: 'Audit Log', Icon: ScrollText },
+          ].map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id as 'profiles' | 'library' | 'audit')}
+              className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-semibold transition ${
+                tab === t.id
+                  ? 'border-indigo-500 text-white'
+                  : 'border-transparent text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <t.Icon className="h-3.5 w-3.5" /> {t.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-5">
+          {tab === 'profiles' && (
+            <div className="space-y-4">
+              {editingId ? (
+                <form
+                  onSubmit={handleSaveProfile}
+                  className="space-y-4 rounded-2xl border border-slate-700 bg-slate-950/60 p-4"
+                >
+                  <div className="flex items-center gap-4">
+                    <ProfileAvatar
+                      avatarKey={avatarKey}
+                      accentColor={accentColor}
+                      size="md"
+                    />
+                    <input
+                      type="text"
+                      required
+                      maxLength={32}
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                      placeholder="Profile Name (e.g. Tyler, Leo, Dad)"
+                      className="flex-1 rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-sm text-white focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+
+                  {/* Avatar picker */}
+                  <div>
+                    <p className="mb-1.5 text-xs font-semibold text-slate-400">Icon</p>
+                    <div className="flex flex-wrap gap-2">
+                      {AVATAR_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          onClick={() => setAvatarKey(opt.key)}
+                          className={`rounded-xl border p-2 transition ${
+                            avatarKey === opt.key
+                              ? 'border-indigo-400 bg-indigo-950/50 text-white'
+                              : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          <opt.Icon className="h-4 w-4" />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Color ring picker */}
+                  <div>
+                    <p className="mb-1.5 text-xs font-semibold text-slate-400">Ring Color</p>
+                    <div className="flex flex-wrap gap-2">
+                      {ACCENT_COLORS.map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          onClick={() => setAccentColor(hex)}
+                          className={`h-7 w-7 rounded-full border-2 transition ${
+                            accentColor === hex ? 'scale-110 border-white' : 'border-transparent'
+                          }`}
+                          style={{ backgroundColor: hex }}
+                          aria-label={`Color ${hex}`}
+                        />
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Storage mode */}
+                  <div>
+                    <p className="mb-1.5 text-xs font-semibold text-slate-400">Save Storage Mode</p>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(
+                        [
+                          { id: 'server', label: 'Server Sync' },
+                          { id: 'hybrid', label: 'Hybrid (Server + Local)' },
+                          { id: 'local', label: 'Local Browser Only' },
+                        ] as const
+                      ).map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => setStorageMode(m.id)}
+                          className={`rounded-xl border px-2.5 py-2 text-xs font-semibold ${
+                            storageMode === m.id
+                              ? 'border-indigo-500 bg-indigo-950/40 text-white'
+                              : 'border-slate-800 bg-slate-900 text-slate-400'
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Kid-Lock & Optional PIN */}
+                  <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+                    <label className="flex items-center justify-between text-xs text-slate-200">
+                      <span>
+                        <strong>Kid-Lock Mode</strong> (hides delete saves, layout editor, mod
+                        uploads, admin settings)
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={isKidLocked}
+                        onChange={(e) => setIsKidLocked(e.target.checked)}
+                        className="h-4 w-4 rounded border-slate-600 bg-slate-800 text-indigo-500"
+                      />
+                    </label>
+
+                    {isKidLocked && (
+                      <label className="flex items-center justify-between text-xs text-slate-300">
+                        <span>Allow Cheats menu on this Kid-Locked profile</span>
+                        <input
+                          type="checkbox"
+                          checked={allowCheatsWhenLocked}
+                          onChange={(e) => setAllowCheatsWhenLocked(e.target.checked)}
+                          className="h-4 w-4 rounded border-slate-600 bg-slate-800 text-indigo-500"
+                        />
+                      </label>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-2 border-t border-slate-800 pt-2.5">
+                      <Lock className="h-3.5 w-3.5 text-slate-400" />
+                      <input
+                        type="password"
+                        inputMode="numeric"
+                        maxLength={4}
+                        value={pin}
+                        onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                        placeholder="Optional 4-digit PIN"
+                        className="w-44 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-white"
+                      />
+                      {editingId !== 'new' && (
+                        <label className="flex items-center gap-1.5 text-xs text-slate-400">
+                          <input
+                            type="checkbox"
+                            checked={clearPin}
+                            onChange={(e) => setClearPin(e.target.checked)}
+                          />
+                          Remove existing PIN
+                        </label>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditingId(null)}
+                      className="rounded-lg px-3.5 py-1.5 text-xs text-slate-400 hover:text-white"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={saving}
+                      className="rounded-lg bg-indigo-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
+                    >
+                      {saving ? 'Saving...' : 'Save Profile'}
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <>
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs text-slate-400">
+                      Each profile has isolated saves, favorites, cheats, and per-device touch
+                      layouts.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={openNewProfile}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
+                    >
+                      <Plus className="h-3.5 w-3.5" /> Add Family Profile
+                    </button>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {profiles.map((p) => (
+                      <div
+                        key={p.id}
+                        className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/50 p-3"
+                      >
+                        <div className="flex items-center gap-3">
+                          <ProfileAvatar
+                            avatarKey={p.avatarKey}
+                            accentColor={p.accentColor}
+                            size="sm"
+                          />
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="text-sm font-bold text-white">{p.displayName}</span>
+                              {p.isKidLocked && (
+                                <span className="rounded bg-teal-900/60 px-1.5 py-0.5 text-[10px] font-semibold text-teal-200">
+                                  Kid-Lock
+                                </span>
+                              )}
+                              {p.hasPin && (
+                                <span className="rounded bg-amber-900/50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">
+                                  PIN
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-slate-400">
+                              Storage: {p.storageMode}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          <a
+                            href={`/api/profiles/${p.id}/saves/export`}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+                            title="Export all saves as ZIP"
+                          >
+                            <Download className="h-3.5 w-3.5" /> Backup
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => openEditProfile(p)}
+                            className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+                          >
+                            Edit
+                          </button>
+                          {profiles.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteProfile(p)}
+                              className="rounded-lg p-1.5 text-slate-500 hover:bg-rose-950/60 hover:text-rose-400"
+                              aria-label={`Delete ${p.displayName}`}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {tab === 'library' && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
+                <div>
+                  <h3 className="text-sm font-bold text-white">Read-Only ROM Scanner</h3>
+                  <p className="mt-0.5 text-xs text-slate-400">
+                    Scans <code className="text-slate-300">{stats?.romsDir || '/roms'}</code>{' '}
+                    recursively for .gb, .gbc, .gba, and .zip ROMs without modifying source files.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={scanning}
+                  onClick={() => void handleTriggerScan()}
+                  className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-500 disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${scanning ? 'animate-spin' : ''}`} />
+                  {scanning ? 'Scanning...' : 'Rescan ROMs Now'}
+                </button>
+              </div>
+
+              {stats && (
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                  {[
+                    { label: 'Indexed Games', val: stats.counts.games },
+                    { label: 'Family Profiles', val: stats.counts.profiles },
+                    { label: 'Cloud Saves', val: stats.counts.saves },
+                    {
+                      label: 'Save Storage',
+                      val: `${(stats.counts.saveBytes / 1024).toFixed(1)} KB`,
+                    },
+                    { label: 'Attached Mods', val: stats.counts.mods },
+                    { label: 'Cheat Codes', val: stats.counts.cheats },
+                  ].map((item) => (
+                    <div
+                      key={item.label}
+                      className="rounded-xl border border-slate-800 bg-slate-950/50 p-3.5"
+                    >
+                      <p className="text-[11px] font-medium text-slate-400">{item.label}</p>
+                      <p className="mt-1 text-xl font-bold text-white">{item.val}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === 'audit' && (
+            <div className="space-y-2">
+              {!auditData?.logs.length ? (
+                <p className="py-8 text-center text-xs text-slate-500">No audit events yet.</p>
+              ) : (
+                auditData.logs.map((log) => (
+                  <div
+                    key={log.id}
+                    className="flex items-start justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/50 px-3.5 py-2.5 text-xs"
+                  >
+                    <div>
+                      <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] font-bold text-indigo-300">
+                        {log.action}
+                      </span>
+                      <span className="ml-2 text-slate-200">{log.details || log.targetType}</span>
+                      <p className="mt-0.5 text-[11px] text-slate-500">{log.actorEmail}</p>
+                    </div>
+                    <span className="shrink-0 text-[11px] text-slate-500">
+                      {formatRelativeTime(log.createdAt)}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

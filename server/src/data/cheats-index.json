@@ -1,0 +1,109 @@
+[
+  {
+    "titleMatch": "pokemon emerald",
+    "system": "gba",
+    "cheats": [
+      { "name": "Infinite Rare Candies (PC Slot 1)", "format": "CodeBreaker", "code": "82025840 0044", "requiresReboot": false },
+      { "name": "Infinite Master Balls (PC Slot 1)", "format": "CodeBreaker", "code": "82025840 0001", "requiresReboot": false },
+      { "name": "Max Money", "format": "ActionReplay", "code": "D8BAE4D9 4864DCE5\nA86CDBA5 19BA49B3\nA57E2EDE A5AFF3E4\n1C7B3231 B494738C\nC051CCF6 975E8DA1", "requiresReboot": false },
+      { "name": "Walk Through Walls", "format": "GameShark", "code": "7881A409 E2026E0C\n8E883EFF 92E9660D", "requiresReboot": false },
+      { "name": "Wild Pokemon Are Shiny", "format": "ActionReplay", "code": "F3A9A86D 4E2629B4\n18452A7D DDE55BCC", "requiresReboot": false }
+    ]
+  },
+  {
+    "titleMatch": "pokemon firered",
+    "system": "gba",
+    "cheats": [
+      { "name": "Infinite Rare Candies (PC)", "format": "CodeBreaker", "code": "82025840 0044", "requiresReboot": false },
+      { "name": "Infinite Master Balls (PC)", "format": "CodeBreaker", "code": "82025840 0001", "requiresReboot": false },
+      { "name": "Walk Through Walls", "format": "GameShark", "code": "509197D3 542975F4\n78DA95DF 44018CB4", "requiresReboot": false },
+      { "name": "Max Cash", "format": "CodeBreaker", "code": "820257BC 423F\n820257BE 000F", "requiresReboot": false }
+    ]
+  },
+  {
+    "titleMatch": "pokemon leafgreen",
+    "system": "gba",
+    "cheats": [
+      { "name": "Infinite Rare Candies (PC)", "format": "CodeBreaker", "code": "82025840 0044", "requiresReboot": false },
+      { "name": "Infinite Master Balls (PC)", "format": "CodeBreaker", "code": "82025840 0001", "requiresReboot": false },
+      { "name": "Walk Through Walls", "format": "GameShark", "code": "509197D3 542975F4\n78DA95DF 44018CB4", "requiresReboot": false }
+    ]
+  },
+  {
+    "titleMatch": "minish cap",
+    "system": "gba",
+    "cheats": [
+      { "name": "Infinite Hearts", "format": "CodeBreaker", "code": "32002AEA 00A0", "requiresReboot": false },
+      { "name": "Max Rupees (999)", "format": "CodeBreaker", "code": "82002B00 03E7", "requiresReboot": false },
+      { "name": "Infinite Bombs", "format": "CodeBreaker", "code": "32002AEC 0063", "requiresReboot": false }
+    ]
+  },
+  {
+    "titleMatch": "metroid fusion",
+    "system": "gba",
+    "cheats": [
+      { "name": "Infinite Energy", "format": "CodeBreaker", "code": "83001310 0833", "requiresReboot": false },
+      { "name": "Infinite Missiles", "format": "CodeBreaker", "code": "83001314 00FA", "requiresReboot": false },
+      { "name": "Infinite Power Bombs", "format": "CodeBreaker", "code": "33001318 004A", "requiresReboot": false }
+    ]
+  },
+  {
+    "titleMatch": "metroid zero mission",
+    "system": "gba",
+    "cheats": [
+      { "name": "Infinite Health", "format": "CodeBreaker", "code": "83001536 0513", "requiresReboot": false },
+      { "name": "Infinite Missiles", "format": "CodeBreaker", "code": "8300153A 03E7", "requiresReboot": false }
+    ]
+  },
+  {
+    "titleMatch": "pokemon crystal",
+    "system": "gbc",
+    "cheats": [
+      { "name": "Infinite Money", "format": "GameShark", "code": "010F4ED8\n01424FD8\n013F50D8", "requiresReboot": false },
+      { "name": "Infinite Master Balls (Slot 1)", "format": "GameShark", "code": "0101B8D8\n0163B9D8", "requiresReboot": false },
+      { "name": "Shiny Wild Pokemon", "format": "GameShark", "code": "910730D2", "requiresReboot": false }
+    ]
+  },
+  {
+    "titleMatch": "pokemon red",
+    "system": "gb",
+    "cheats": [
+      { "name": "Infinite Money", "format": "GameShark", "code": "019947D3\n019948D3\n019949D3", "requiresReboot": false },
+      { "name": "Buy Master Balls at Mart", "format": "GameShark", "code": "01017CCF", "requiresReboot": false },
+      { "name": "Walk Through Walls", "format": "GameShark", "code": "010138CD", "requiresReboot": false }
+    ]
+  },
+  {
+    "titleMatch": "pokemon blue",
+    "system": "gb",
+    "cheats": [
+      { "name": "Infinite Money", "format": "GameShark", "code": "019947D3\n019948D3\n019949D3", "requiresReboot": false },
+      { "name": "Buy Master Balls at Mart", "format": "GameShark", "code": "01017CCF", "requiresReboot": false }
+    ]
+  },
+  {
+    "titleMatch": "super mario land",
+    "system": "gb",
+    "cheats": [
+      { "name": "Infinite Lives", "format": "GameGenie", "code": "00A-02B-E6E", "requiresReboot": true },
+      { "name": "Start with 99 Lives", "format": "GameGenie", "code": "99A-03B-F7A", "requiresReboot": true },
+      { "name": "Invincibility", "format": "GameShark", "code": "01FF99C0", "requiresReboot": false }
+    ]
+  },
+  {
+    "titleMatch": "tetris",
+    "system": "gb",
+    "cheats": [
+      { "name": "Always Drop Long Bar", "format": "GameShark", "code": "010813C2", "requiresReboot": false },
+      { "name": "Start at Level 9", "format": "GameGenie", "code": "094-41B-E62", "requiresReboot": true }
+    ]
+  },
+  {
+    "titleMatch": "links awakening",
+    "system": "gb",
+    "cheats": [
+      { "name": "Infinite Hearts", "format": "GameShark", "code": "01705ADB", "requiresReboot": false },
+      { "name": "Max Rupees (999)", "format": "GameShark", "code": "01095DDB\n01995EDB", "requiresReboot": false }
+    ]
+  }
+]
