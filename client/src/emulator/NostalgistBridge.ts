@@ -28,6 +28,22 @@ function formatCheatCodeForRetroArch(code: string): string {
     .join('+');
 }
 
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error(`${label} timed out`)), ms);
+    promise.then(
+      (val) => {
+        window.clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        window.clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
 /**
  * Libretro WASM implementation powered by Nostalgist.js loading strictly
  * same-origin cores from `/cores/<core>_libretro.{js,wasm}`.
@@ -35,6 +51,8 @@ function formatCheatCodeForRetroArch(code: string): string {
 export class NostalgistBridge implements EmulatorBridge {
   private instance: Nostalgist | null = null;
   private canvas: HTMLCanvasElement | null = null;
+  private audioContext: AudioContext | null = null;
+  private gainNode: GainNode | null = null;
   private running = false;
   private paused = false;
   private fastForwardActive = false;
@@ -47,9 +65,11 @@ export class NostalgistBridge implements EmulatorBridge {
   private rewindRing: Uint8Array[] = [];
   private rewindTimer: number | null = null;
   private rewindCapturing = false;
+  private stateOpInFlight = false;
   private readonly maxRewindFrames = 20; // ~13 seconds at 650ms interval
 
   private getAudioContext(): AudioContext | null {
+    if (this.audioContext) return this.audioContext;
     if (!this.instance) return null;
     try {
       const mod = this.instance.getEmscriptenModule() as unknown as Record<string, unknown>;
@@ -61,6 +81,84 @@ export class NostalgistBridge implements EmulatorBridge {
       // ignore
     }
     return null;
+  }
+
+  private applyGain(): void {
+    const targetGain = this.muted ? 0 : this.volume;
+    if (this.gainNode) {
+      try {
+        const ctx = this.audioContext;
+        if (ctx && ctx.state === 'running') {
+          this.gainNode.gain.setTargetAtTime(targetGain, ctx.currentTime, 0.015);
+        } else {
+          this.gainNode.gain.value = targetGain;
+        }
+      } catch {
+        this.gainNode.gain.value = targetGain;
+      }
+    }
+  }
+
+  private installAudioInterceptor(): () => void {
+    const win = window as unknown as {
+      AudioContext?: typeof AudioContext;
+      webkitAudioContext?: typeof AudioContext;
+    };
+    const OrigAudioContext = win.AudioContext;
+    const OrigWebkitAudioContext = win.webkitAudioContext;
+    const bridge = this;
+
+    const wrapCtor = (Base: typeof AudioContext): typeof AudioContext => {
+      return class PocketVaultAudioContext extends Base {
+        constructor(contextOptions?: AudioContextOptions) {
+          super(contextOptions);
+          bridge.attachGainToContext(this);
+        }
+      } as unknown as typeof AudioContext;
+    };
+
+    if (OrigAudioContext) {
+      win.AudioContext = wrapCtor(OrigAudioContext);
+    }
+    if (OrigWebkitAudioContext) {
+      win.webkitAudioContext = wrapCtor(OrigWebkitAudioContext);
+    }
+
+    return () => {
+      if (OrigAudioContext) win.AudioContext = OrigAudioContext;
+      if (OrigWebkitAudioContext) win.webkitAudioContext = OrigWebkitAudioContext;
+    };
+  }
+
+  private attachGainToContext(ctx: AudioContext): void {
+    try {
+      const gain = ctx.createGain();
+      gain.gain.value = this.muted ? 0 : this.volume;
+      gain.connect(ctx.destination);
+      this.audioContext = ctx;
+      this.gainNode = gain;
+
+      const rerouteNode = <T extends AudioNode>(node: T): T => {
+        const origConnect = node.connect.bind(node);
+        node.connect = ((dest: AudioNode | AudioParam, ...rest: unknown[]) => {
+          if (dest === ctx.destination) {
+            return (origConnect as (...args: unknown[]) => AudioNode)(gain, ...rest);
+          }
+          return (origConnect as (...args: unknown[]) => AudioNode)(dest, ...rest);
+        }) as typeof node.connect;
+        return node;
+      };
+
+      const origCreateBufferSource = ctx.createBufferSource.bind(ctx);
+      ctx.createBufferSource = () => rerouteNode(origCreateBufferSource());
+
+      if (typeof ctx.createScriptProcessor === 'function') {
+        const origCreateScriptProcessor = ctx.createScriptProcessor.bind(ctx);
+        ctx.createScriptProcessor = (...args) => rerouteNode(origCreateScriptProcessor(...args));
+      }
+    } catch {
+      // Fallback gracefully if browser restricts subclassed AudioContext methods
+    }
   }
 
   async launch(options: EmulatorLaunchOptions): Promise<void> {
@@ -104,56 +202,58 @@ export class NostalgistBridge implements EmulatorBridge {
     };
 
     const ffRatio = options.fastForwardRatio ?? 2;
+    const restoreAudioCtor = this.installAudioInterceptor();
 
-    this.instance = await Nostalgist.launch({
-      element: options.canvas,
-      core,
-      rom: romFile,
-      sram: sramFile,
-      sramType: 'sav',
-      state: stateFile,
-      cheats: initialCheats.length > 0 ? initialCheats : undefined,
-      size: 'auto',
-      respondToGlobalEvents: true,
-      retroarchConfig: {
-        savestate_thumbnail_enable: true,
-        fastforward_ratio: ffRatio,
-        rewind_enable: false, // Handled cleanly via JS ring buffer to stay lightweight on iPad/mobile
-        audio_mute_enable: this.muted,
-        video_smooth: false,
-        video_scale_integer: false,
-        video_font_enable: false,
-        input_player1_analog_dpad_mode: 1,
-        // Prevent RetroArch from hijacking browser keys like F5/Space unexpectedly
-        input_menu_toggle: 'nul',
-        input_exit_emulator: 'nul',
-        input_pause_toggle: 'nul',
-        input_reset: 'nul',
-        input_save_state: 'nul',
-        input_load_state: 'nul',
-        input_toggle_fast_forward: 'nul',
-        input_hold_fast_forward: 'nul',
-        input_rewind: 'nul',
-        input_screenshot: 'nul',
-      },
-      retroarchCoreConfig: {
-        mgba_skip_bios: 'ON',
-        mgba_use_bios: 'OFF',
-        mgba_gb_model:
-          options.system.id === 'gb'
-            ? 'Game Boy'
-            : options.system.id === 'gbc'
-              ? 'Game Boy Color'
-              : 'Autodetect',
-        mgba_color_correction: 'OFF',
-      },
-    });
+    try {
+      this.instance = await Nostalgist.launch({
+        element: options.canvas,
+        core,
+        rom: romFile,
+        sram: sramFile,
+        sramType: 'sav',
+        state: stateFile,
+        cheats: initialCheats.length > 0 ? initialCheats : undefined,
+        size: 'auto',
+        respondToGlobalEvents: true,
+        retroarchConfig: {
+          savestate_thumbnail_enable: true,
+          fastforward_ratio: ffRatio,
+          rewind_enable: false, // Handled cleanly via JS ring buffer to stay lightweight on iPad/mobile
+          audio_mute_enable: false, // Controlled smoothly via Web Audio master GainNode
+          video_smooth: false,
+          video_scale_integer: false,
+          video_font_enable: false,
+          input_player1_analog_dpad_mode: 1,
+          // Prevent RetroArch from hijacking browser keys like F5/Space unexpectedly
+          input_menu_toggle: 'nul',
+          input_exit_emulator: 'nul',
+          input_pause_toggle: 'nul',
+          input_reset: 'nul',
+          input_save_state: 'nul',
+          input_load_state: 'nul',
+          input_toggle_fast_forward: 'nul',
+          input_hold_fast_forward: 'nul',
+          input_rewind: 'nul',
+          input_screenshot: 'nul',
+        },
+        retroarchCoreConfig: {
+          mgba_skip_bios: 'ON',
+          mgba_use_bios: 'OFF',
+          mgba_gb_model:
+            options.system.id === 'gb'
+              ? 'Game Boy'
+              : options.system.id === 'gbc'
+                ? 'Game Boy Color'
+                : 'Autodetect',
+          mgba_color_correction: 'OFF',
+        },
+      });
+    } finally {
+      restoreAudioCtor();
+    }
 
     this.running = true;
-    this.setVolume(this.volume);
-    if (this.muted) {
-      this.setMuted(true);
-    }
+    this.applyGain();
 
     // Check iOS Safari audio suspension state shortly after boot
     setTimeout(() => {
@@ -167,10 +267,22 @@ export class NostalgistBridge implements EmulatorBridge {
     this.stopRewindSampler();
     if (!this.rewindEnabled) return;
     this.rewindTimer = window.setInterval(async () => {
-      if (!this.running || this.paused || !this.rewindEnabled || this.rewindCapturing) return;
+      if (
+        !this.running ||
+        this.paused ||
+        !this.rewindEnabled ||
+        this.rewindCapturing ||
+        this.stateOpInFlight
+      ) {
+        return;
+      }
       this.rewindCapturing = true;
       try {
-        const res = await this.instance?.saveState();
+        const res = await withTimeout(
+          this.instance?.saveState() ?? Promise.reject(new Error('No instance')),
+          1500,
+          'rewind snapshot',
+        );
         if (res?.state) {
           const bytes = new Uint8Array(await res.state.arrayBuffer());
           this.rewindRing.push(bytes);
@@ -220,6 +332,7 @@ export class NostalgistBridge implements EmulatorBridge {
     this.running = false;
     this.paused = false;
     this.fastForwardActive = false;
+    this.stateOpInFlight = false;
     if (this.instance) {
       try {
         this.instance.exit({ removeCanvas: false });
@@ -227,6 +340,17 @@ export class NostalgistBridge implements EmulatorBridge {
         // ignore cleanup errors
       }
       this.instance = null;
+    }
+    this.gainNode = null;
+    if (this.audioContext) {
+      try {
+        if (this.audioContext.state !== 'closed') {
+          void this.audioContext.close();
+        }
+      } catch {
+        // ignore
+      }
+      this.audioContext = null;
     }
   }
 
@@ -275,13 +399,22 @@ export class NostalgistBridge implements EmulatorBridge {
     if (!this.instance || !this.running) {
       throw new Error('Emulator is not running');
     }
-    const { state, thumbnail } = await this.instance.saveState();
-    const stateBytes = new Uint8Array(await state.arrayBuffer());
-    let thumbBlob = thumbnail ?? null;
-    if (!thumbBlob) {
-      thumbBlob = await this.captureScreenshot();
+    this.stateOpInFlight = true;
+    try {
+      const { state, thumbnail } = await withTimeout(
+        this.instance.saveState(),
+        3000,
+        'saveState',
+      );
+      const stateBytes = new Uint8Array(await state.arrayBuffer());
+      let thumbBlob = thumbnail ?? null;
+      if (!thumbBlob) {
+        thumbBlob = await this.captureScreenshot();
+      }
+      return { state: stateBytes, thumbnail: thumbBlob };
+    } finally {
+      this.stateOpInFlight = false;
     }
-    return { state: stateBytes, thumbnail: thumbBlob };
   }
 
   async loadState(state: Uint8Array): Promise<void> {
@@ -294,7 +427,7 @@ export class NostalgistBridge implements EmulatorBridge {
   async getSram(): Promise<Uint8Array | null> {
     if (!this.instance || !this.running) return null;
     try {
-      const blob = await this.instance.saveSRAM();
+      const blob = await withTimeout(this.instance.saveSRAM(), 1500, 'saveSRAM');
       if (!blob || blob.size === 0) return null;
       return new Uint8Array(await blob.arrayBuffer());
     } catch {
@@ -357,6 +490,7 @@ export class NostalgistBridge implements EmulatorBridge {
   }
 
   setRewindEnabled(enabled: boolean): void {
+    if (enabled === this.rewindEnabled) return;
     this.rewindEnabled = enabled;
     if (!enabled) {
       this.stopRewindSampler();
@@ -384,29 +518,12 @@ export class NostalgistBridge implements EmulatorBridge {
 
   setVolume(volume: number): void {
     this.volume = Math.max(0, Math.min(1, volume));
-    if (!this.instance || !this.running) return;
-    try {
-      const mod = this.instance.getEmscriptenModule() as unknown as {
-        _cmd_set_volume?: (v: number) => void;
-      };
-      if (typeof mod._cmd_set_volume === 'function') {
-        mod._cmd_set_volume(this.muted ? 0 : this.volume);
-      }
-    } catch {
-      // ignore
-    }
+    this.applyGain();
   }
 
   setMuted(muted: boolean): void {
-    if (!this.instance || !this.running) {
-      this.muted = muted;
-      return;
-    }
-    if (muted !== this.muted) {
-      this.muted = muted;
-      this.instance.sendCommand('MUTE');
-    }
-    this.setVolume(this.volume);
+    this.muted = muted;
+    this.applyGain();
   }
 
   async unlockAudio(): Promise<boolean> {

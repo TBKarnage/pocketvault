@@ -2,7 +2,7 @@ import type { HotkeyAction, VirtualButton } from '@shared/systems.config';
 import type { GamepadBinding, GamepadMapConfig } from '../store/useAppStore';
 
 export interface GamepadCallbacks {
-  onConnect: (gamepadName: string) => void;
+  onConnect: (gamepadName: string, isInitial: boolean) => void;
   onDisconnect: (gamepadName: string) => void;
   onButtonChange: (button: VirtualButton, pressed: boolean) => void;
   onHotkeyPress: (action: HotkeyAction, pressed: boolean) => void;
@@ -46,8 +46,11 @@ export class GamepadManager {
   private captureBaselineButtons: boolean[] = [];
 
   private handleConnected = (e: GamepadEvent) => {
+    const alreadyKnown = this.connectedIndices.has(e.gamepad.index);
     this.connectedIndices.set(e.gamepad.index, e.gamepad.id);
-    this.callbacks.onConnect(e.gamepad.id);
+    if (!alreadyKnown) {
+      this.callbacks.onConnect(e.gamepad.id, false);
+    }
   };
 
   private handleDisconnected = (e: GamepadEvent) => {
@@ -87,7 +90,7 @@ export class GamepadManager {
     for (const gp of pads) {
       if (gp && gp.connected && !this.connectedIndices.has(gp.index)) {
         this.connectedIndices.set(gp.index, gp.id);
-        this.callbacks.onConnect(gp.id);
+        this.callbacks.onConnect(gp.id, true);
       }
     }
 

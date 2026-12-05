@@ -69,7 +69,14 @@ export function VideoSettingsDrawer({
             <div className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/50 p-3">
               <button
                 type="button"
-                onClick={() => onChangeVideo({ ...config, muted: !config.muted })}
+                onClick={() => {
+                  const nextMuted = !config.muted;
+                  onChangeVideo({
+                    ...config,
+                    muted: nextMuted,
+                    volume: !nextMuted && config.volume === 0 ? 0.5 : config.volume,
+                  });
+                }}
                 className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
                   config.muted
                     ? 'bg-rose-600/80 text-white'

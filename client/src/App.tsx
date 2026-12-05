@@ -30,7 +30,19 @@ export function App() {
       if (matched) {
         // Don't silently auto-unlock PIN profiles after a full reload unless already unlocked in memory
         if (!matched.hasPin || activeProfile?.id === matched.id) {
-          setActiveProfile(matched);
+          if (
+            !activeProfile ||
+            activeProfile.id !== matched.id ||
+            activeProfile.displayName !== matched.displayName ||
+            activeProfile.avatarKey !== matched.avatarKey ||
+            activeProfile.accentColor !== matched.accentColor ||
+            activeProfile.isKidLocked !== matched.isKidLocked ||
+            activeProfile.allowCheatsWhenLocked !== matched.allowCheatsWhenLocked ||
+            activeProfile.hasPin !== matched.hasPin ||
+            activeProfile.storageMode !== matched.storageMode
+          ) {
+            setActiveProfile(matched);
+          }
         } else {
           setActiveProfile(null);
         }
@@ -38,7 +50,7 @@ export function App() {
         setActiveProfile(null);
       }
     }
-  }, [activeProfile?.id, activeProfileId, authData, setActiveProfile]);
+  }, [activeProfile, activeProfileId, authData, setActiveProfile]);
 
   const authErrorStatus = error instanceof ApiError ? error.status : undefined;
 

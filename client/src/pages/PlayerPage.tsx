@@ -96,6 +96,9 @@ export function PlayerPage({ authData, profile }: PlayerPageProps) {
   const sramHashRef = useRef<string>('');
   const sessionStartRef = useRef<number>(Date.now());
   const hudTimerRef = useRef<number | null>(null);
+  const profileRef = useRef<ProfileDto>(profile);
+  profileRef.current = profile;
+  const exitingRef = useRef<boolean>(false);
 
   const [deviceClass] = useState(() => detectDeviceClass());
   const [orientation, setOrientation] = useState<'portrait' | 'landscape'>(() =>
@@ -252,15 +255,16 @@ export function PlayerPage({ authData, profile }: PlayerPageProps) {
     sessionStartRef.current = Date.now();
 
     async function boot() {
+      const activeProfile = profileRef.current;
       setBootError(null);
       setIsBooted(false);
       setStatusMessage('Loading game metadata & preferences...');
 
       try {
         const [gameDetail, prefs, existingSaves] = await Promise.all([
-          api.getGameDetail(gameId!, profile.id),
-          api.getPreferences(profile.id, deviceClass).catch(() => null),
-          listProfileSaves(profile, gameId!, modId).catch(() => [] as SaveSlotDto[]),
+          api.getGameDetail(gameId!, activeProfile.id),
+          api.getPreferences(activeProfile.id, deviceClass).catch(() => null),
+          listProfileSaves(activeProfile, gameId!, modId).catch(() => [] as SaveSlotDto[]),
         ]);
 
         if (cancelled) return;
@@ -358,7 +362,7 @@ export function PlayerPage({ authData, profile }: PlayerPageProps) {
         setStatusMessage('');
 
         // Record play start in profile stats
-        void api.updateGameStats(profile.id, gameId!, {
+        void api.updateGameStats(activeProfile.id, gameId!, {
           touchLastPlayed: true,
           lastModId: modId,
         });
@@ -392,7 +396,7 @@ export function PlayerPage({ authData, profile }: PlayerPageProps) {
       void bridgeRef.current?.exit();
       bridgeRef.current = null;
     };
-  }, [addToast, deviceClass, gameId, initialSaveId, modId, profile]);
+  }, [addToast, deviceClass, gameId, initialSaveId, modId, profile.id]);
 
   // Periodic SRAM sync (every 20s while running) + auto-pause & autosave on tab hide/pagehide
   useEffect(() => {
@@ -532,12 +536,32 @@ export function PlayerPage({ authData, profile }: PlayerPageProps) {
     [video.rewindEnabled],
   );
 
-  // Web Gamepad API manager
+  // Keep latest gamepad hotkey handlers in a ref so GamepadManager is created once per session
+  const gamepadHandlersRef = useRef({
+    bumpHud,
+    handleFastForwardTrigger,
+    handleLoadSave,
+    handleRewindHold,
+    handleSaveSlot,
+    saves,
+  });
+  gamepadHandlersRef.current = {
+    bumpHud,
+    handleFastForwardTrigger,
+    handleLoadSave,
+    handleRewindHold,
+    handleSaveSlot,
+    saves,
+  };
+
+  // Web Gamepad API manager (created once on mount — never torn down on drawer/settings changes)
   useEffect(() => {
-    const mgr = new GamepadManager(gamepadMap, {
-      onConnect: (name) => {
+    const mgr = new GamepadManager(DEFAULT_GAMEPAD_MAP, {
+      onConnect: (name, isInitial) => {
         setConnectedGamepad(name);
-        addToast({ type: 'info', title: 'Controller Connected', detail: name });
+        if (!isInitial) {
+          addToast({ type: 'info', title: 'Controller Connected', detail: name });
+        }
       },
       onDisconnect: (name) => {
         setConnectedGamepad(null);
@@ -547,18 +571,19 @@ export function PlayerPage({ authData, profile }: PlayerPageProps) {
         bridgeRef.current?.setButtonState(btn, pressed);
       },
       onHotkeyPress: (action: HotkeyAction, pressed: boolean) => {
+        const h = gamepadHandlersRef.current;
         if (action === 'FAST_FORWARD') {
-          handleFastForwardTrigger(pressed);
+          h.handleFastForwardTrigger(pressed);
         } else if (action === 'REWIND') {
-          handleRewindHold(pressed);
+          h.handleRewindHold(pressed);
         } else if (pressed && action === 'QUICK_SAVE') {
-          void handleSaveSlot(1);
+          void h.handleSaveSlot(1);
         } else if (pressed && action === 'QUICK_LOAD') {
-          const slot1 = saves.find((s) => s.saveType === 'state' && s.slotIndex === 1);
-          if (slot1) void handleLoadSave(slot1);
+          const slot1 = h.saves.find((s) => s.saveType === 'state' && s.slotIndex === 1);
+          if (slot1) void h.handleLoadSave(slot1);
         } else if (pressed && action === 'OPEN_MENU') {
           setShowSaves((v) => !v);
-          bumpHud();
+          h.bumpHud();
         }
       },
     });
@@ -568,16 +593,12 @@ export function PlayerPage({ authData, profile }: PlayerPageProps) {
       mgr.stop();
       gamepadRef.current = null;
     };
-  }, [
-    addToast,
-    bumpHud,
-    gamepadMap,
-    handleFastForwardTrigger,
-    handleLoadSave,
-    handleRewindHold,
-    handleSaveSlot,
-    saves,
-  ]);
+  }, [addToast]);
+
+  // Keep GamepadManager button mapping synced without restarting it
+  useEffect(() => {
+    gamepadRef.current?.updateMap(gamepadMap);
+  }, [gamepadMap]);
 
   // Desktop keyboard controls
   useEffect(() => {
@@ -660,12 +681,25 @@ export function PlayerPage({ authData, profile }: PlayerPageProps) {
   };
 
   const handleExitToLibrary = async () => {
-    if (bridgeRef.current?.isRunning()) {
-      await syncSramNow();
-      await captureAutosave();
-      await bridgeRef.current.exit();
+    if (exitingRef.current) return;
+    exitingRef.current = true;
+    try {
+      if (bridgeRef.current?.isRunning()) {
+        // Best-effort quick sync bounded to 1.5s so leaving a game never hangs
+        await Promise.race([
+          Promise.allSettled([syncSramNow(), captureAutosave()]),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 1500)),
+        ]);
+      }
+    } finally {
+      try {
+        await bridgeRef.current?.exit();
+      } catch {
+        // ignore exit errors
+      }
+      bridgeRef.current = null;
+      navigate('/library');
     }
-    navigate('/library');
   };
 
   // Compute exact canvas viewport sizing (Fit / Integer Scale / Fill)
@@ -890,7 +924,14 @@ export function PlayerPage({ authData, profile }: PlayerPageProps) {
 
           <button
             type="button"
-            onClick={() => handleVideoChange({ ...video, muted: !video.muted })}
+            onClick={() => {
+              const nextMuted = !video.muted;
+              handleVideoChange({
+                ...video,
+                muted: nextMuted,
+                volume: !nextMuted && video.volume === 0 ? 0.5 : video.volume,
+              });
+            }}
             className="rounded-xl border border-slate-700/70 bg-slate-900/90 p-2 text-slate-200 hover:bg-slate-800"
             title={video.muted ? 'Unmute' : 'Mute'}
           >

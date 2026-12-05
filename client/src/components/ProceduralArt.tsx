@@ -124,10 +124,7 @@ export function ProceduralArt({ title, systemId, genre, mode, className = '' }: 
         style={{ backgroundColor: secondary }}
       />
 
-      <div className="relative z-10 flex items-center justify-between pl-2">
-        <span className="rounded bg-slate-950/60 px-1.5 py-0.5 text-[10px] font-extrabold tracking-wider text-slate-100">
-          {shortName}
-        </span>
+      <div className="relative z-10 flex items-center justify-end pl-2">
         {genre && (
           <span className="rounded bg-white/15 px-1.5 py-0.5 text-[10px] font-medium text-white/90">
             {genre}

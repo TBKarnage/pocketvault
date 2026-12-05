@@ -220,6 +220,7 @@ export async function scanRomsLibrary(): Promise<ScanStatus> {
                 gameId: existing.id,
                 systemId,
                 libretroName: meta?.libretroName || cleanedTitle,
+                rawFileName: fileName,
               });
               if (art.boxArtPath && !existing.boxArtPath) updates.boxArtPath = art.boxArtPath;
               if (art.cartArtPath && !existing.cartArtPath) updates.cartArtPath = art.cartArtPath;
@@ -242,6 +243,7 @@ export async function scanRomsLibrary(): Promise<ScanStatus> {
             gameId,
             systemId,
             libretroName: meta?.libretroName || cleanedTitle,
+            rawFileName: fileName,
           });
 
           db.insert(games)
