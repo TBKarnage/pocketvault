@@ -90,7 +90,7 @@ export function PlayerPage({ authData, profile }: PlayerPageProps) {
 
   const modId = searchParams.get('modId') || null;
   const initialSaveId = searchParams.get('saveId') || null;
-  const isAdmin = authData.user.role === 'admin';
+  const isAdmin = authData.user.role === 'admin' && profile.profileRole === 'admin';
   const canEditLayout = !profile.isKidLocked || isAdmin;
   const canUseCheats = !profile.isKidLocked || profile.allowCheatsWhenLocked || isAdmin;
 

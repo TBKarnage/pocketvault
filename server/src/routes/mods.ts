@@ -6,8 +6,8 @@ import { desc, eq } from 'drizzle-orm';
 import type { PatchFormat } from '../../../shared/systems.config.js';
 import { config } from '../config.js';
 import { db } from '../db/index.js';
-import { games, mods, profiles } from '../db/schema.js';
-import { requireAdmin } from '../plugins/auth.js';
+import { games, mods } from '../db/schema.js';
+import { requireAdmin, requireOwnedProfile } from '../plugins/auth.js';
 import { recordAudit } from '../services/audit.js';
 import {
   assertPathInside,
@@ -109,10 +109,11 @@ export async function modsRoutes(app: FastifyInstance): Promise<void> {
       }
     }
 
-    // Enforce Kid-Lock unless Admin
-    if (profileId && isValidUuid(profileId) && request.authUser?.role !== 'admin') {
-      const profile = db.select().from(profiles).where(eq(profiles.id, profileId)).get();
-      if (profile?.isKidLocked) {
+    // Enforce profile ownership + Kid-Lock
+    if (profileId && isValidUuid(profileId)) {
+      const profile = requireOwnedProfile(request, reply, profileId);
+      if (!profile) return;
+      if (profile.isKidLocked && request.authUser?.role !== 'admin') {
         return reply.code(403).send({
           error: 'KID_LOCKED',
           message: 'Uploading mods is disabled on Kid-Locked profiles.',

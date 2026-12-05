@@ -41,32 +41,39 @@ function upsertUserAndStarterProfile(email: string, forceAdmin = false): AuthUse
     forceAdmin ||
     config.adminEmails.includes(normalized) ||
     config.authMode === 'dev';
+  const targetRole: 'admin' | 'member' = isAdmin ? 'admin' : 'member';
 
   let existing = db.select().from(users).where(eq(users.email, normalized)).get();
   const now = Date.now();
 
   if (!existing) {
     const id = crypto.randomUUID();
-    const role: 'admin' | 'member' = isAdmin ? 'admin' : 'member';
     db.insert(users)
       .values({
         id,
         email: normalized,
-        role,
+        role: targetRole,
         createdAt: now,
       })
       .run();
-    existing = { id, email: normalized, role, createdAt: now };
-  } else if (isAdmin && existing.role !== 'admin') {
-    db.update(users).set({ role: 'admin' }).where(eq(users.id, existing.id)).run();
-    existing = { ...existing, role: 'admin' };
+    existing = { id, email: normalized, role: targetRole, createdAt: now };
+  } else if (existing.role !== targetRole) {
+    db.update(users).set({ role: targetRole }).where(eq(users.id, existing.id)).run();
+    existing = { ...existing, role: targetRole };
   }
 
-  // Ensure at least one family profile exists so first-run experience is immediate
-  const allProfiles = db.select().from(profiles).all();
-  if (allProfiles.length === 0) {
-    const rawName = normalized.split('@')[0] || 'Player 1';
-    const displayName = rawName.charAt(0).toUpperCase() + rawName.slice(1).slice(0, 18);
+  // Ensure this specific user has at least one default profile on first login
+  const userProfiles = db
+    .select()
+    .from(profiles)
+    .where(eq(profiles.ownerUserId, existing.id))
+    .all();
+
+  if (userProfiles.length === 0) {
+    const rawName = (normalized.split('@')[0] || 'Player 1').replace(/[._-]+/g, ' ').trim();
+    const displayName = rawName
+      ? rawName.charAt(0).toUpperCase() + rawName.slice(1, 24)
+      : 'Player 1';
     db.insert(profiles)
       .values({
         id: crypto.randomUUID(),
@@ -74,6 +81,7 @@ function upsertUserAndStarterProfile(email: string, forceAdmin = false): AuthUse
         displayName,
         avatarKey: 'gba',
         accentColor: '#6366f1',
+        profileRole: existing.role === 'admin' ? 'admin' : 'regular',
         isKidLocked: false,
         allowCheatsWhenLocked: true,
         pinHash: null,
@@ -175,4 +183,28 @@ export function requireAdmin(request: FastifyRequest, reply: FastifyReply): bool
     return false;
   }
   return true;
+}
+
+/**
+ * Enforces strict per-user ownership on any profile-scoped request.
+ * Returns the profile row if owned by `request.authUser`, or sends 404/403 and returns null.
+ */
+export function requireOwnedProfile(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  profileId: string,
+): typeof profiles.$inferSelect | null {
+  const profile = db.select().from(profiles).where(eq(profiles.id, profileId)).get();
+  if (!profile) {
+    reply.code(404).send({ error: 'PROFILE_NOT_FOUND' });
+    return null;
+  }
+  if (!request.authUser || profile.ownerUserId !== request.authUser.id) {
+    reply.code(403).send({
+      error: 'FORBIDDEN',
+      message: 'You do not have permission to access this profile.',
+    });
+    return null;
+  }
+  return profile;
 }

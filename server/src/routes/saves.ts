@@ -7,7 +7,8 @@ import { and, desc, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { db } from '../db/index.js';
-import { games, mods, profiles, saves } from '../db/schema.js';
+import { games, mods, saves } from '../db/schema.js';
+import { requireOwnedProfile } from '../plugins/auth.js';
 import { recordAudit } from '../services/audit.js';
 import {
   assertPathInside,
@@ -50,6 +51,8 @@ export async function savesRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(400).send({ error: 'INVALID_PROFILE_ID' });
     }
 
+    if (!requireOwnedProfile(request, reply, profileId)) return;
+
     const conditions = [eq(saves.profileId, profileId)];
     if (gameId) {
       if (!isValidUuid(gameId)) return reply.code(400).send({ error: 'INVALID_GAME_ID' });
@@ -85,6 +88,8 @@ export async function savesRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(404).send({ error: 'SAVE_NOT_FOUND' });
     }
 
+    if (!requireOwnedProfile(request, reply, sv.profileId)) return;
+
     let safePath: string;
     try {
       safePath = assertPathInside(config.savesDir, sv.filePath);
@@ -113,6 +118,8 @@ export async function savesRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(404).send({ error: 'THUMBNAIL_NOT_FOUND' });
     }
 
+    if (!requireOwnedProfile(request, reply, sv.profileId)) return;
+
     let safePath: string;
     try {
       safePath = assertPathInside(config.savesDir, sv.thumbnailPath);
@@ -138,10 +145,8 @@ export async function savesRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(400).send({ error: 'INVALID_PROFILE_ID' });
     }
 
-    const profile = db.select().from(profiles).where(eq(profiles.id, profileId)).get();
-    if (!profile) {
-      return reply.code(404).send({ error: 'PROFILE_NOT_FOUND' });
-    }
+    const profile = requireOwnedProfile(request, reply, profileId);
+    if (!profile) return;
 
     if (!request.isMultipart()) {
       return reply.code(400).send({ error: 'MULTIPART_REQUIRED' });
@@ -303,6 +308,8 @@ export async function savesRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(404).send({ error: 'SAVE_NOT_FOUND' });
     }
 
+    if (!requireOwnedProfile(request, reply, existing.profileId)) return;
+
     const parsed = renameSaveSchema.safeParse(request.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: 'INVALID_BODY', details: parsed.error.flatten() });
@@ -328,8 +335,10 @@ export async function savesRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(404).send({ error: 'SAVE_NOT_FOUND' });
     }
 
-    const profile = db.select().from(profiles).where(eq(profiles.id, existing.profileId)).get();
-    if (profile?.isKidLocked && request.authUser?.role !== 'admin') {
+    const profile = requireOwnedProfile(request, reply, existing.profileId);
+    if (!profile) return;
+
+    if (profile.isKidLocked && request.authUser?.role !== 'admin') {
       return reply.code(403).send({
         error: 'KID_LOCKED',
         message: 'Deleting saves is disabled on Kid-Locked profiles.',
@@ -355,7 +364,7 @@ export async function savesRoutes(app: FastifyInstance): Promise<void> {
       action: 'SAVE_DELETE',
       targetType: 'save',
       targetId: saveId,
-      details: `Deleted ${existing.saveType} save for profile ${profile?.displayName ?? existing.profileId}`,
+      details: `Deleted ${existing.saveType} save for profile ${profile.displayName}`,
     });
 
     return { ok: true, id: saveId };
@@ -368,10 +377,8 @@ export async function savesRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(400).send({ error: 'INVALID_PROFILE_ID' });
     }
 
-    const profile = db.select().from(profiles).where(eq(profiles.id, profileId)).get();
-    if (!profile) {
-      return reply.code(404).send({ error: 'PROFILE_NOT_FOUND' });
-    }
+    const profile = requireOwnedProfile(request, reply, profileId);
+    if (!profile) return;
 
     const profileSaves = db
       .select()

@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
-import { and, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../db/index.js';
 import {
@@ -9,17 +9,20 @@ import {
   profilePreferences,
   profiles,
 } from '../db/schema.js';
-import { requireAdmin } from '../plugins/auth.js';
+import { requireOwnedProfile } from '../plugins/auth.js';
 import { recordAudit } from '../services/audit.js';
 import { isValidUuid } from '../utils/fs.js';
 import { hashPin, verifyPin } from '../utils/pin.js';
 import { serializeProfile } from './auth.js';
 
+const profileRoleEnum = z.enum(['admin', 'regular', 'kids']);
+
 const createProfileSchema = z.object({
   displayName: z.string().trim().min(1).max(32),
   avatarKey: z.string().trim().min(1).max(32).default('gba'),
   accentColor: z.string().trim().regex(/^#[0-9a-fA-F]{6}$/).default('#6366f1'),
-  isKidLocked: z.boolean().default(false),
+  profileRole: profileRoleEnum.optional(),
+  isKidLocked: z.boolean().optional(),
   allowCheatsWhenLocked: z.boolean().default(true),
   pin: z.string().regex(/^\d{4}$/).optional().nullable(),
   storageMode: z.enum(['server', 'local', 'hybrid']).default('server'),
@@ -29,6 +32,7 @@ const updateProfileSchema = z.object({
   displayName: z.string().trim().min(1).max(32).optional(),
   avatarKey: z.string().trim().min(1).max(32).optional(),
   accentColor: z.string().trim().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  profileRole: profileRoleEnum.optional(),
   isKidLocked: z.boolean().optional(),
   allowCheatsWhenLocked: z.boolean().optional(),
   pin: z.string().regex(/^\d{4}$/).optional().nullable(),
@@ -55,6 +59,17 @@ const statsUpdateSchema = z.object({
 });
 
 export async function profileRoutes(app: FastifyInstance): Promise<void> {
+  app.get('/api/profiles', async (request) => {
+    const user = request.authUser!;
+    const owned = db
+      .select()
+      .from(profiles)
+      .where(eq(profiles.ownerUserId, user.id))
+      .orderBy(asc(profiles.createdAt))
+      .all();
+    return { profiles: owned.map(serializeProfile) };
+  });
+
   app.post('/api/profiles', async (request, reply) => {
     const user = request.authUser!;
     const parsed = createProfileSchema.safeParse(request.body);
@@ -63,6 +78,17 @@ export async function profileRoutes(app: FastifyInstance): Promise<void> {
     }
 
     const data = parsed.data;
+    const resolvedRole: 'admin' | 'regular' | 'kids' =
+      data.profileRole ?? (data.isKidLocked ? 'kids' : 'regular');
+
+    if (resolvedRole === 'admin' && user.role !== 'admin') {
+      return reply.code(403).send({
+        error: 'FORBIDDEN',
+        message: 'Only admin accounts can create admin profiles.',
+      });
+    }
+
+    const resolvedKidLocked = resolvedRole === 'kids';
     const id = crypto.randomUUID();
     const now = Date.now();
 
@@ -73,7 +99,8 @@ export async function profileRoutes(app: FastifyInstance): Promise<void> {
         displayName: data.displayName,
         avatarKey: data.avatarKey,
         accentColor: data.accentColor,
-        isKidLocked: data.isKidLocked,
+        profileRole: resolvedRole,
+        isKidLocked: resolvedKidLocked,
         allowCheatsWhenLocked: data.allowCheatsWhenLocked,
         pinHash: data.pin ? hashPin(data.pin) : null,
         storageMode: data.storageMode,
@@ -87,7 +114,7 @@ export async function profileRoutes(app: FastifyInstance): Promise<void> {
       action: 'PROFILE_CREATE',
       targetType: 'profile',
       targetId: id,
-      details: `Created profile "${data.displayName}" (kidLocked=${data.isKidLocked})`,
+      details: `Created profile "${data.displayName}" (role=${resolvedRole})`,
     });
 
     return reply.code(201).send(serializeProfile(created));
@@ -100,14 +127,8 @@ export async function profileRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(400).send({ error: 'INVALID_ID' });
     }
 
-    const existing = db.select().from(profiles).where(eq(profiles.id, id)).get();
-    if (!existing) {
-      return reply.code(404).send({ error: 'PROFILE_NOT_FOUND' });
-    }
-
-    if (user.role !== 'admin' && existing.ownerUserId !== user.id) {
-      return reply.code(403).send({ error: 'FORBIDDEN' });
-    }
+    const existing = requireOwnedProfile(request, reply, id);
+    if (!existing) return;
 
     const parsed = updateProfileSchema.safeParse(request.body);
     if (!parsed.success) {
@@ -122,8 +143,24 @@ export async function profileRoutes(app: FastifyInstance): Promise<void> {
     if (data.accentColor !== undefined) updates.accentColor = data.accentColor;
     if (data.storageMode !== undefined) updates.storageMode = data.storageMode;
 
-    // Only admin or profile owner can change Kid-Lock & PIN settings
-    if (data.isKidLocked !== undefined) updates.isKidLocked = data.isKidLocked;
+    if (data.profileRole !== undefined) {
+      if (data.profileRole === 'admin' && user.role !== 'admin') {
+        return reply.code(403).send({
+          error: 'FORBIDDEN',
+          message: 'Only admin accounts can assign the admin role.',
+        });
+      }
+      updates.profileRole = data.profileRole;
+      updates.isKidLocked = data.profileRole === 'kids';
+    } else if (data.isKidLocked !== undefined) {
+      updates.isKidLocked = data.isKidLocked;
+      if (data.isKidLocked) {
+        updates.profileRole = 'kids';
+      } else if (existing.profileRole === 'kids') {
+        updates.profileRole = 'regular';
+      }
+    }
+
     if (data.allowCheatsWhenLocked !== undefined) {
       updates.allowCheatsWhenLocked = data.allowCheatsWhenLocked;
     }
@@ -143,35 +180,37 @@ export async function profileRoutes(app: FastifyInstance): Promise<void> {
       action: 'PROFILE_UPDATE',
       targetType: 'profile',
       targetId: id,
-      details: `Updated profile "${updated.displayName}"`,
+      details: `Updated profile "${updated.displayName}" (role=${updated.profileRole})`,
     });
 
     return serializeProfile(updated);
   });
 
   app.delete('/api/profiles/:id', async (request, reply) => {
-    if (!requireAdmin(request, reply)) return;
+    const user = request.authUser!;
     const { id } = request.params as { id: string };
     if (!isValidUuid(id)) {
       return reply.code(400).send({ error: 'INVALID_ID' });
     }
 
-    const existing = db.select().from(profiles).where(eq(profiles.id, id)).get();
-    if (!existing) {
-      return reply.code(404).send({ error: 'PROFILE_NOT_FOUND' });
-    }
+    const existing = requireOwnedProfile(request, reply, id);
+    if (!existing) return;
 
-    const all = db.select().from(profiles).all();
-    if (all.length <= 1) {
+    const owned = db
+      .select({ id: profiles.id })
+      .from(profiles)
+      .where(eq(profiles.ownerUserId, user.id))
+      .all();
+    if (owned.length <= 1) {
       return reply.code(400).send({
         error: 'LAST_PROFILE',
-        message: 'Cannot delete the last remaining family profile.',
+        message: 'Cannot delete your last remaining profile.',
       });
     }
 
     db.delete(profiles).where(eq(profiles.id, id)).run();
     recordAudit({
-      actorEmail: request.authUser!.email,
+      actorEmail: user.email,
       action: 'PROFILE_DELETE',
       targetType: 'profile',
       targetId: id,
@@ -187,10 +226,8 @@ export async function profileRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(400).send({ error: 'INVALID_ID' });
     }
 
-    const existing = db.select().from(profiles).where(eq(profiles.id, id)).get();
-    if (!existing) {
-      return reply.code(404).send({ error: 'PROFILE_NOT_FOUND' });
-    }
+    const existing = requireOwnedProfile(request, reply, id);
+    if (!existing) return;
 
     if (!existing.pinHash) {
       return { valid: true };
@@ -219,6 +256,8 @@ export async function profileRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(400).send({ error: 'INVALID_DEVICE_CLASS' });
     }
 
+    if (!requireOwnedProfile(request, reply, profileId)) return;
+
     const pref = db
       .select()
       .from(profilePreferences)
@@ -246,10 +285,8 @@ export async function profileRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(400).send({ error: 'INVALID_ID' });
     }
 
-    const profile = db.select().from(profiles).where(eq(profiles.id, profileId)).get();
-    if (!profile) {
-      return reply.code(404).send({ error: 'PROFILE_NOT_FOUND' });
-    }
+    const profile = requireOwnedProfile(request, reply, profileId);
+    if (!profile) return;
 
     const parsed = preferencesPutSchema.safeParse(request.body);
     if (!parsed.success) {
@@ -314,6 +351,8 @@ export async function profileRoutes(app: FastifyInstance): Promise<void> {
     if (!isValidUuid(profileId) || !isValidUuid(gameId)) {
       return reply.code(400).send({ error: 'INVALID_ID' });
     }
+
+    if (!requireOwnedProfile(request, reply, profileId)) return;
 
     const game = db.select().from(games).where(eq(games.id, gameId)).get();
     if (!game) {

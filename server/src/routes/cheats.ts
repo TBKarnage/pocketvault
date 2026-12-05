@@ -3,7 +3,8 @@ import type { FastifyInstance } from 'fastify';
 import { and, asc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../db/index.js';
-import { cheats, games, profileCheatStates, profiles } from '../db/schema.js';
+import { cheats, games, profileCheatStates } from '../db/schema.js';
+import { requireOwnedProfile } from '../plugins/auth.js';
 import { parseLibretroCht } from '../services/cheats.js';
 import { isValidUuid } from '../utils/fs.js';
 
@@ -40,6 +41,7 @@ export async function cheatsRoutes(app: FastifyInstance): Promise<void> {
 
     const stateMap = new Map<string, boolean>();
     if (profileId && isValidUuid(profileId)) {
+      if (!requireOwnedProfile(request, reply, profileId)) return;
       const states = db
         .select()
         .from(profileCheatStates)
@@ -160,10 +162,8 @@ export async function cheatsRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(400).send({ error: 'INVALID_ID' });
     }
 
-    const profile = db.select().from(profiles).where(eq(profiles.id, profileId)).get();
-    if (!profile) {
-      return reply.code(404).send({ error: 'PROFILE_NOT_FOUND' });
-    }
+    const profile = requireOwnedProfile(request, reply, profileId);
+    if (!profile) return;
 
     if (profile.isKidLocked && !profile.allowCheatsWhenLocked && request.authUser?.role !== 'admin') {
       return reply.code(403).send({

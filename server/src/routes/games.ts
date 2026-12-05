@@ -15,7 +15,7 @@ import {
   profileGameStats,
   saves,
 } from '../db/schema.js';
-import { requireAdmin } from '../plugins/auth.js';
+import { requireAdmin, requireOwnedProfile } from '../plugins/auth.js';
 import { recordAudit } from '../services/audit.js';
 import {
   assertPathInside,
@@ -55,7 +55,7 @@ function detectImageExtAndMime(buf: Buffer): { ext: string; mime: string } | nul
 }
 
 export async function gamesRoutes(app: FastifyInstance): Promise<void> {
-  app.get('/api/games', async (request) => {
+  app.get('/api/games', async (request, reply) => {
     const query = request.query as {
       system?: string;
       genre?: string;
@@ -81,6 +81,7 @@ export async function gamesRoutes(app: FastifyInstance): Promise<void> {
     const statsMap = new Map<string, typeof profileGameStats.$inferSelect>();
     const latestSaveMap = new Map<string, typeof saves.$inferSelect>();
     if (query.profileId && isValidUuid(query.profileId)) {
+      if (!requireOwnedProfile(request, reply, query.profileId)) return;
       const pStats = db
         .select()
         .from(profileGameStats)
@@ -242,6 +243,7 @@ export async function gamesRoutes(app: FastifyInstance): Promise<void> {
     let stat: typeof profileGameStats.$inferSelect | undefined;
 
     if (profileId && isValidUuid(profileId)) {
+      if (!requireOwnedProfile(request, reply, profileId)) return;
       const states = db
         .select()
         .from(profileCheatStates)

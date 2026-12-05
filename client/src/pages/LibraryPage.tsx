@@ -49,8 +49,9 @@ export function LibraryPage({ authData, profile }: LibraryPageProps) {
   const [selectedGameId, setSelectedGameId] = useState<string | null>(null);
   const [showAdmin, setShowAdmin] = useState(false);
 
-  const isAdmin = authData.user.role === 'admin';
-  const showAdminButton = isAdmin && !profile.isKidLocked;
+  const isAdmin = authData.user.role === 'admin' && profile.profileRole === 'admin';
+  const canManageProfiles = !profile.isKidLocked;
+  const hasMultipleProfiles = authData.profiles.length > 1;
 
   const { data: systemsData } = useQuery({
     queryKey: ['systems'],
@@ -108,7 +109,7 @@ export function LibraryPage({ authData, profile }: LibraryPageProps) {
           <div className="flex items-center gap-3">
             <button
               type="button"
-              onClick={() => navigate('/')}
+              onClick={() => (hasMultipleProfiles ? navigate('/') : setShowAdmin(true))}
               className="flex items-center gap-2.5 text-left"
             >
               <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-900 ring-1 ring-slate-700/80">
@@ -121,22 +122,28 @@ export function LibraryPage({ authData, profile }: LibraryPageProps) {
           </div>
 
           <div className="flex items-center gap-2">
-            {showAdminButton && (
+            {canManageProfiles && (
               <button
                 type="button"
                 onClick={() => setShowAdmin(true)}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-slate-700 hover:bg-slate-800"
               >
                 <Settings2 className="h-3.5 w-3.5 text-indigo-400" />
-                <span className="hidden sm:inline">Manage</span>
+                <span className="hidden sm:inline">{isAdmin ? 'Admin & Profiles' : 'Profiles'}</span>
               </button>
             )}
 
             <button
               type="button"
-              onClick={() => navigate('/')}
+              onClick={() => {
+                if (hasMultipleProfiles) {
+                  navigate('/');
+                } else if (canManageProfiles) {
+                  setShowAdmin(true);
+                }
+              }}
               className="inline-flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-900 py-1 pl-1.5 pr-3 text-xs font-semibold text-slate-100 transition hover:border-slate-700 hover:bg-slate-800"
-              title="Switch Family Profile"
+              title={hasMultipleProfiles ? 'Switch Profile' : 'Profile Settings & Sub-Profiles'}
             >
               <ProfileAvatar
                 avatarKey={profile.avatarKey}
@@ -148,7 +155,7 @@ export function LibraryPage({ authData, profile }: LibraryPageProps) {
               {profile.isKidLocked && (
                 <ShieldCheck className="h-3.5 w-3.5 text-teal-400" aria-label="Kid-Lock active" />
               )}
-              <Users className="h-3.5 w-3.5 text-slate-400" />
+              {hasMultipleProfiles && <Users className="h-3.5 w-3.5 text-slate-400" />}
             </button>
           </div>
         </div>
@@ -431,7 +438,7 @@ export function LibraryPage({ authData, profile }: LibraryPageProps) {
               <code className="text-slate-300">/roms</code> and trigger a rescan from Manage
               Profiles & Library.
             </p>
-            {showAdminButton && (
+            {isAdmin && (
               <button
                 type="button"
                 onClick={() => setShowAdmin(true)}
@@ -579,7 +586,11 @@ export function LibraryPage({ authData, profile }: LibraryPageProps) {
       )}
 
       {showAdmin && (
-        <AdminModal profiles={authData.profiles} onClose={() => setShowAdmin(false)} />
+        <AdminModal
+          profiles={authData.profiles}
+          canManageGlobal={isAdmin}
+          onClose={() => setShowAdmin(false)}
+        />
       )}
     </div>
   );

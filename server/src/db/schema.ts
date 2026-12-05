@@ -15,6 +15,9 @@ export const profiles = sqliteTable('profiles', {
   displayName: text('display_name').notNull(),
   avatarKey: text('avatar_key').notNull().default('gameboy'),
   accentColor: text('accent_color').notNull().default('#6366f1'),
+  profileRole: text('profile_role', { enum: ['admin', 'regular', 'kids'] })
+    .notNull()
+    .default('regular'),
   isKidLocked: integer('is_kid_locked', { mode: 'boolean' }).notNull().default(false),
   allowCheatsWhenLocked: integer('allow_cheats_when_locked', { mode: 'boolean' })
     .notNull()

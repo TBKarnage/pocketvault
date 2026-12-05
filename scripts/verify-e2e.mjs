@@ -342,6 +342,57 @@ async function run() {
     assert.ok(audit.logs.length >= 4);
     console.log(`✓ Admin audit logs verified (${audit.logs.length} entries)`);
 
+    // 10b. Verify strict per-user scoping & 3-tier profileRole (403 on other user's profiles/saves)
+    const Database = require('../server/node_modules/better-sqlite3');
+    const sqliteDb = new Database(path.join(dataDir, 'pocketvault.db'));
+    const otherUserId = '11111111-1111-4111-8111-111111111111';
+    const otherProfileId = '22222222-2222-4222-8222-222222222222';
+    const otherSaveId = '33333333-3333-4333-8333-333333333333';
+    const otherSaveFile = path.join(savesDir, otherProfileId, 'dummy.sav');
+    await fsp.mkdir(path.dirname(otherSaveFile), { recursive: true });
+    await fsp.writeFile(otherSaveFile, Buffer.from('PRIVATE_SAVE'));
+    sqliteDb
+      .prepare('INSERT INTO users (id, email, role, created_at) VALUES (?, ?, ?, ?)')
+      .run(otherUserId, 'other@family.local', 'member', Date.now());
+    sqliteDb
+      .prepare(
+        'INSERT INTO profiles (id, owner_user_id, display_name, avatar_key, accent_color, profile_role, is_kid_locked, allow_cheats_when_locked, pin_hash, storage_mode, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      )
+      .run(otherProfileId, otherUserId, 'OtherUser', 'gba', '#6366f1', 'regular', 0, 1, null, 'server', Date.now());
+    sqliteDb
+      .prepare(
+        'INSERT INTO saves (id, profile_id, game_id, mod_id, save_type, slot_index, custom_label, file_path, thumbnail_path, size_bytes, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      )
+      .run(otherSaveId, otherProfileId, emerald.id, null, 'sram', null, null, otherSaveFile, null, 12, Date.now());
+    sqliteDb.close();
+
+    const myProfilesRes = await (await fetch(`${baseUrl}/api/profiles`)).json();
+    assert.ok(myProfilesRes.profiles.every((p) => p.id !== otherProfileId));
+    assert.equal(myProfilesRes.profiles[0].profileRole, 'admin');
+
+    const crossPatch = await fetch(`${baseUrl}/api/profiles/${otherProfileId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ displayName: 'Hacked' }),
+    });
+    assert.equal(crossPatch.status, 403);
+
+    const crossDelete = await fetch(`${baseUrl}/api/profiles/${otherProfileId}`, { method: 'DELETE' });
+    assert.equal(crossDelete.status, 403);
+
+    const crossSaves = await fetch(`${baseUrl}/api/profiles/${otherProfileId}/saves`);
+    assert.equal(crossSaves.status, 403);
+
+    const crossSaveFile = await fetch(`${baseUrl}/api/saves/${otherSaveId}/file`);
+    assert.equal(crossSaveFile.status, 403);
+
+    const crossPrefs = await fetch(`${baseUrl}/api/profiles/${otherProfileId}/preferences`);
+    assert.equal(crossPrefs.status, 403);
+
+    const crossGames = await fetch(`${baseUrl}/api/games?profileId=${otherProfileId}`);
+    assert.equal(crossGames.status, 403);
+    console.log('✓ Strict per-user scoping & 3-tier profileRole verified (403 on cross-user access)');
+
     // 11. Verify Cloudflare Access production auth gate rejects unauthenticated requests
     serverProc.kill('SIGTERM');
     await new Promise((r) => setTimeout(r, 400));

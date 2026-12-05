@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Gamepad2,
   Lock,
   Settings2,
+  Shield,
   ShieldAlert,
   ShieldCheck,
   Terminal,
@@ -27,6 +28,14 @@ export function LandingPage({ authData, authErrorStatus, isLoading }: LandingPag
   const [pinTarget, setPinTarget] = useState<ProfileDto | null>(null);
   const [showAdmin, setShowAdmin] = useState(false);
 
+  // Seamless first-login: skip "Who's Playing?" when user has only 1 non-PIN profile
+  useEffect(() => {
+    if (!isLoading && authData && authData.profiles.length === 1 && !authData.profiles[0].hasPin) {
+      setActiveProfile(authData.profiles[0]);
+      navigate('/library', { replace: true });
+    }
+  }, [authData, isLoading, navigate, setActiveProfile]);
+
   const selectProfile = (profile: ProfileDto) => {
     if (profile.hasPin) {
       setPinTarget(profile);
@@ -49,7 +58,7 @@ export function LandingPage({ authData, authErrorStatus, isLoading }: LandingPag
           </h1>
           <p className="mt-2.5 text-sm leading-relaxed text-slate-400">
             PocketVault is protected by Cloudflare Zero Trust. Please sign in through your
-            organization&apos;s Access portal to unlock your family library.
+            organization&apos;s Access portal to unlock your library.
           </p>
           <button
             type="button"
@@ -84,16 +93,14 @@ export function LandingPage({ authData, authErrorStatus, isLoading }: LandingPag
         {authData && (
           <div className="flex items-center gap-3">
             <span className="hidden text-xs text-slate-400 sm:inline">{authData.user.email}</span>
-            {authData.user.role === 'admin' && (
-              <button
-                type="button"
-                onClick={() => setShowAdmin(true)}
-                className="inline-flex items-center gap-2 rounded-xl border border-slate-700/80 bg-slate-900 px-3.5 py-2 text-xs font-semibold text-slate-100 transition hover:border-indigo-500/60 hover:bg-slate-800"
-              >
-                <Settings2 className="h-4 w-4 text-indigo-400" />
-                Manage Profiles & Library
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setShowAdmin(true)}
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-700/80 bg-slate-900 px-3.5 py-2 text-xs font-semibold text-slate-100 transition hover:border-indigo-500/60 hover:bg-slate-800"
+            >
+              <Settings2 className="h-4 w-4 text-indigo-400" />
+              {authData.user.role === 'admin' ? 'Manage Profiles & Library' : 'Manage Profiles'}
+            </button>
           </div>
         )}
       </header>
@@ -129,7 +136,15 @@ export function LandingPage({ authData, authErrorStatus, isLoading }: LandingPag
               >
                 {/* Badges */}
                 <div className="absolute right-2.5 top-2.5 flex items-center gap-1">
-                  {profile.isKidLocked && (
+                  {profile.profileRole === 'admin' && authData.user.role === 'admin' && (
+                    <span
+                      title="Admin Profile"
+                      className="inline-flex items-center gap-0.5 rounded-full bg-indigo-950/90 px-2 py-0.5 text-[10px] font-bold text-indigo-300 ring-1 ring-indigo-700/60"
+                    >
+                      <Shield className="h-2.5 w-2.5" /> Admin
+                    </span>
+                  )}
+                  {profile.profileRole === 'kids' && (
                     <span
                       title="Kid-Lock Active"
                       className="inline-flex items-center gap-0.5 rounded-full bg-teal-950/90 px-2 py-0.5 text-[10px] font-bold text-teal-300 ring-1 ring-teal-700/60"
@@ -200,7 +215,11 @@ export function LandingPage({ authData, authErrorStatus, isLoading }: LandingPag
       )}
 
       {showAdmin && authData && (
-        <AdminModal profiles={authData.profiles} onClose={() => setShowAdmin(false)} />
+        <AdminModal
+          profiles={authData.profiles}
+          canManageGlobal={authData.user.role === 'admin'}
+          onClose={() => setShowAdmin(false)}
+        />
       )}
     </div>
   );

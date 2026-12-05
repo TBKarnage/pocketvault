@@ -22,9 +22,10 @@ export function App() {
     },
   });
 
-  // Rehydrate & keep activeProfile synced with server profiles
+  // Rehydrate & keep activeProfile synced with server profiles; auto-select if user has only 1 profile
   useEffect(() => {
     if (!authData) return;
+
     if (activeProfileId) {
       const matched = authData.profiles.find((p) => p.id === activeProfileId);
       if (matched) {
@@ -36,6 +37,7 @@ export function App() {
             activeProfile.displayName !== matched.displayName ||
             activeProfile.avatarKey !== matched.avatarKey ||
             activeProfile.accentColor !== matched.accentColor ||
+            activeProfile.profileRole !== matched.profileRole ||
             activeProfile.isKidLocked !== matched.isKidLocked ||
             activeProfile.allowCheatsWhenLocked !== matched.allowCheatsWhenLocked ||
             activeProfile.hasPin !== matched.hasPin ||
@@ -43,12 +45,17 @@ export function App() {
           ) {
             setActiveProfile(matched);
           }
-        } else {
-          setActiveProfile(null);
+          return;
         }
-      } else {
         setActiveProfile(null);
+        return;
       }
+      setActiveProfile(null);
+    }
+
+    // Seamless first-login: if user only has 1 profile (and no PIN), auto-select it
+    if (authData.profiles.length === 1 && !authData.profiles[0].hasPin) {
+      setActiveProfile(authData.profiles[0]);
     }
   }, [activeProfile, activeProfileId, authData, setActiveProfile]);
 

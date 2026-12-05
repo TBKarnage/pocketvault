@@ -6,12 +6,15 @@ export interface AuthUserDto {
   role: 'admin' | 'member';
 }
 
+export type ProfileRole = 'admin' | 'regular' | 'kids';
+
 export interface ProfileDto {
   id: string;
   ownerUserId: string;
   displayName: string;
   avatarKey: string;
   accentColor: string;
+  profileRole: ProfileRole;
   isKidLocked: boolean;
   allowCheatsWhenLocked: boolean;
   hasPin: boolean;
@@ -183,11 +186,14 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 export const api = {
   getAuthMe: () => requestJson<AuthMeResponse>('/api/auth/me'),
 
+  getProfiles: () => requestJson<{ profiles: ProfileDto[] }>('/api/profiles'),
+
   createProfile: (body: {
     displayName: string;
     avatarKey: string;
     accentColor: string;
-    isKidLocked: boolean;
+    profileRole: ProfileRole;
+    isKidLocked?: boolean;
     allowCheatsWhenLocked?: boolean;
     pin?: string | null;
     storageMode?: 'server' | 'local' | 'hybrid';
@@ -203,6 +209,7 @@ export const api = {
       displayName?: string;
       avatarKey?: string;
       accentColor?: string;
+      profileRole?: ProfileRole;
       isKidLocked?: boolean;
       allowCheatsWhenLocked?: boolean;
       pin?: string | null;

@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { asc } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 import { db } from '../db/index.js';
 import { profiles } from '../db/schema.js';
 
@@ -10,6 +10,7 @@ export function serializeProfile(p: typeof profiles.$inferSelect) {
     displayName: p.displayName,
     avatarKey: p.avatarKey,
     accentColor: p.accentColor,
+    profileRole: p.profileRole,
     isKidLocked: p.isKidLocked,
     allowCheatsWhenLocked: p.allowCheatsWhenLocked,
     hasPin: Boolean(p.pinHash),
@@ -21,7 +22,12 @@ export function serializeProfile(p: typeof profiles.$inferSelect) {
 export async function authRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/auth/me', async (request) => {
     const user = request.authUser!;
-    const allProfiles = db.select().from(profiles).orderBy(asc(profiles.createdAt)).all();
+    const ownedProfiles = db
+      .select()
+      .from(profiles)
+      .where(eq(profiles.ownerUserId, user.id))
+      .orderBy(asc(profiles.createdAt))
+      .all();
     return {
       user: {
         id: user.id,
@@ -29,7 +35,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
         role: user.role,
       },
       authMode: user.authMode,
-      profiles: allProfiles.map(serializeProfile),
+      profiles: ownedProfiles.map(serializeProfile),
     };
   });
 }

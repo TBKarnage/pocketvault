@@ -38,6 +38,7 @@ export function runMigrations(): void {
       display_name TEXT NOT NULL,
       avatar_key TEXT NOT NULL DEFAULT 'gameboy',
       accent_color TEXT NOT NULL DEFAULT '#6366f1',
+      profile_role TEXT NOT NULL DEFAULT 'regular',
       is_kid_locked INTEGER NOT NULL DEFAULT 0,
       allow_cheats_when_locked INTEGER NOT NULL DEFAULT 1,
       pin_hash TEXT,
@@ -148,4 +149,31 @@ export function runMigrations(): void {
       created_at INTEGER NOT NULL
     );
   `);
+
+  // Idempotent migration: add profile_role ('admin' | 'regular' | 'kids') to existing DBs
+  const profileCols = sqlite.prepare('PRAGMA table_info(profiles)').all() as Array<{
+    name: string;
+  }>;
+  if (!profileCols.some((col) => col.name === 'profile_role')) {
+    sqlite.exec(`ALTER TABLE profiles ADD COLUMN profile_role TEXT NOT NULL DEFAULT 'regular';`);
+    // Mark existing kid-locked profiles as 'kids'
+    sqlite.exec(`UPDATE profiles SET profile_role = 'kids' WHERE is_kid_locked = 1;`);
+    // Promote each admin user's earliest non-kid profile to 'admin'
+    sqlite.exec(`
+      UPDATE profiles
+      SET profile_role = 'admin'
+      WHERE id IN (
+        SELECT p.id
+        FROM profiles p
+        INNER JOIN users u ON u.id = p.owner_user_id
+        WHERE u.role = 'admin'
+          AND p.is_kid_locked = 0
+          AND p.created_at = (
+            SELECT MIN(p2.created_at)
+            FROM profiles p2
+            WHERE p2.owner_user_id = p.owner_user_id AND p2.is_kid_locked = 0
+          )
+      );
+    `);
+  }
 }
