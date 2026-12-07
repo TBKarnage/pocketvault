@@ -53,6 +53,9 @@ export class NostalgistBridge implements EmulatorBridge {
   private canvas: HTMLCanvasElement | null = null;
   private audioContext: AudioContext | null = null;
   private gainNode: GainNode | null = null;
+  private audioContexts = new Set<AudioContext>();
+  private gainNodes = new Map<AudioContext, GainNode>();
+  private restoreAudioHooks: (() => void) | null = null;
   private running = false;
   private paused = false;
   private fastForwardActive = false;
@@ -83,7 +86,12 @@ export class NostalgistBridge implements EmulatorBridge {
   }
 
   private getAudioContext(): AudioContext | null {
-    if (this.audioContext) return this.audioContext;
+    if (this.audioContext && this.audioContext.state !== 'closed') {
+      return this.audioContext;
+    }
+    for (const ctx of this.audioContexts) {
+      if (ctx.state !== 'closed') return ctx;
+    }
     if (!this.instance) return null;
     try {
       const mod = this.instance.getEmscriptenModule() as unknown as Record<string, unknown>;
@@ -99,36 +107,98 @@ export class NostalgistBridge implements EmulatorBridge {
 
   private applyGain(): void {
     const targetGain = this.muted ? 0 : this.volume;
-    if (this.gainNode) {
+    for (const [ctx, gain] of this.gainNodes.entries()) {
+      if (ctx.state === 'closed') {
+        this.gainNodes.delete(ctx);
+        this.audioContexts.delete(ctx);
+        continue;
+      }
       try {
-        const ctx = this.audioContext;
-        if (ctx && ctx.state === 'running') {
-          this.gainNode.gain.setTargetAtTime(targetGain, ctx.currentTime, 0.015);
+        const now = ctx.currentTime;
+        gain.gain.cancelScheduledValues(now);
+        if (ctx.state === 'running') {
+          gain.gain.setTargetAtTime(targetGain, now, 0.01);
         } else {
-          this.gainNode.gain.value = targetGain;
+          gain.gain.value = targetGain;
         }
       } catch {
-        this.gainNode.gain.value = targetGain;
+        gain.gain.value = targetGain;
       }
     }
   }
 
-  private installAudioInterceptor(): () => void {
+  private ensureGainForContext(
+    ctx: AudioContext,
+    origConnect: typeof AudioNode.prototype.connect,
+    masterGainNodes: WeakSet<AudioNode>,
+  ): GainNode {
+    const existing = this.gainNodes.get(ctx);
+    if (existing) return existing;
+
+    const gain = ctx.createGain();
+    gain.gain.value = this.muted ? 0 : this.volume;
+    masterGainNodes.add(gain);
+    (origConnect as (this: AudioNode, dest: AudioNode) => AudioNode).call(gain, ctx.destination);
+
+    this.audioContext = ctx;
+    this.gainNode = gain;
+    this.audioContexts.add(ctx);
+    this.gainNodes.set(ctx, gain);
+    return gain;
+  }
+
+  private installAudioInterceptor(): void {
+    this.uninstallAudioInterceptor();
+
     const win = window as unknown as {
       AudioContext?: typeof AudioContext;
       webkitAudioContext?: typeof AudioContext;
     };
     const OrigAudioContext = win.AudioContext;
     const OrigWebkitAudioContext = win.webkitAudioContext;
+    const origConnect = AudioNode.prototype.connect;
+    const masterGainNodes = new WeakSet<AudioNode>();
     const bridge = this;
 
-    const wrapCtor = (Base: typeof AudioContext): typeof AudioContext => {
-      return class PocketVaultAudioContext extends Base {
-        constructor(contextOptions?: AudioContextOptions) {
-          super(contextOptions);
-          bridge.attachGainToContext(this);
+    // Redirect every AudioNode -> ctx.destination connection through our master GainNode.
+    // Works reliably across Chrome, Firefox, and Safari/iOS WebKit even if RetroArch
+    // creates its AudioContext asynchronously after launch() or on restart().
+    AudioNode.prototype.connect = function patchedConnect(
+      this: AudioNode,
+      destination: AudioNode | AudioParam,
+      ...rest: unknown[]
+    ) {
+      const ctx = this.context as AudioContext | undefined;
+      if (
+        ctx &&
+        destination === ctx.destination &&
+        !masterGainNodes.has(this) &&
+        ctx.state !== 'closed'
+      ) {
+        try {
+          const gain = bridge.ensureGainForContext(ctx, origConnect, masterGainNodes);
+          return (origConnect as (...args: unknown[]) => unknown).call(this, gain, ...rest);
+        } catch {
+          // Fall through to native connect if anything unexpected occurs
         }
+      }
+      return (origConnect as (...args: unknown[]) => unknown).call(this, destination, ...rest);
+    } as typeof AudioNode.prototype.connect;
+
+    // Non-subclassing AudioContext constructor wrapper (safe on Safari/iOS WebKit)
+    // so we immediately capture the context for unlockAudio() and isAudioSuspended().
+    const wrapCtor = (Base: typeof AudioContext): typeof AudioContext => {
+      const Wrapped = function PocketVaultAudioContext(options?: AudioContextOptions) {
+        const ctx = options !== undefined ? new Base(options) : new Base();
+        try {
+          bridge.ensureGainForContext(ctx, origConnect, masterGainNodes);
+        } catch {
+          // ignore
+        }
+        return ctx;
       } as unknown as typeof AudioContext;
+      Wrapped.prototype = Base.prototype;
+      return Wrapped;
     };
 
     if (OrigAudioContext) {
@@ -138,40 +208,21 @@ export class NostalgistBridge implements EmulatorBridge {
       win.webkitAudioContext = wrapCtor(OrigWebkitAudioContext);
     }
 
-    return () => {
+    this.restoreAudioHooks = () => {
+      AudioNode.prototype.connect = origConnect;
       if (OrigAudioContext) win.AudioContext = OrigAudioContext;
       if (OrigWebkitAudioContext) win.webkitAudioContext = OrigWebkitAudioContext;
     };
   }
 
-  private attachGainToContext(ctx: AudioContext): void {
-    try {
-      const gain = ctx.createGain();
-      gain.gain.value = this.muted ? 0 : this.volume;
-      gain.connect(ctx.destination);
-      this.audioContext = ctx;
-      this.gainNode = gain;
-
-      const rerouteNode = <T extends AudioNode>(node: T): T => {
-        const origConnect = node.connect.bind(node);
-        node.connect = ((dest: AudioNode | AudioParam, ...rest: unknown[]) => {
-          if (dest === ctx.destination) {
-            return (origConnect as (...args: unknown[]) => AudioNode)(gain, ...rest);
-          }
-          return (origConnect as (...args: unknown[]) => AudioNode)(dest, ...rest);
-        }) as typeof node.connect;
-        return node;
-      };
-
-      const origCreateBufferSource = ctx.createBufferSource.bind(ctx);
-      ctx.createBufferSource = () => rerouteNode(origCreateBufferSource());
-
-      if (typeof ctx.createScriptProcessor === 'function') {
-        const origCreateScriptProcessor = ctx.createScriptProcessor.bind(ctx);
-        ctx.createScriptProcessor = (...args) => rerouteNode(origCreateScriptProcessor(...args));
+  private uninstallAudioInterceptor(): void {
+    if (this.restoreAudioHooks) {
+      try {
+        this.restoreAudioHooks();
+      } catch {
+        // ignore
       }
-    } catch {
-      // Fallback gracefully if browser restricts subclassed AudioContext methods
+      this.restoreAudioHooks = null;
     }
   }
 
@@ -216,7 +267,7 @@ export class NostalgistBridge implements EmulatorBridge {
     };
 
     const ffRatio = options.fastForwardRatio ?? 2;
-    const restoreAudioCtor = this.installAudioInterceptor();
+    this.installAudioInterceptor();
 
     try {
       this.instance = await Nostalgist.launch({
@@ -263,8 +314,9 @@ export class NostalgistBridge implements EmulatorBridge {
           mgba_color_correction: 'OFF',
         },
       });
-    } finally {
-      restoreAudioCtor();
+    } catch (err) {
+      this.uninstallAudioInterceptor();
+      throw err;
     }
 
     this.running = true;
@@ -361,7 +413,19 @@ export class NostalgistBridge implements EmulatorBridge {
       }
       this.instance = null;
     }
+    this.uninstallAudioInterceptor();
     this.gainNode = null;
+    this.gainNodes.clear();
+    for (const ctx of Array.from(this.audioContexts)) {
+      try {
+        if (ctx.state !== 'closed') {
+          void ctx.close();
+        }
+      } catch {
+        // ignore
+      }
+    }
+    this.audioContexts.clear();
     if (this.audioContext) {
       try {
         if (this.audioContext.state !== 'closed') {
@@ -564,19 +628,33 @@ export class NostalgistBridge implements EmulatorBridge {
   }
 
   async unlockAudio(): Promise<boolean> {
-    const ctx = this.getAudioContext();
-    if (!ctx) return true;
-    if (ctx.state === 'suspended') {
-      try {
-        await ctx.resume();
-      } catch {
-        return false;
+    const contexts = new Set<AudioContext>(this.audioContexts);
+    const primary = this.getAudioContext();
+    if (primary) contexts.add(primary);
+    if (contexts.size === 0) return true;
+
+    let allRunning = true;
+    for (const ctx of contexts) {
+      if (ctx.state === 'closed') continue;
+      if (ctx.state === 'suspended') {
+        try {
+          await ctx.resume();
+        } catch {
+          allRunning = false;
+        }
+      }
+      if (ctx.state !== 'running') {
+        allRunning = false;
       }
     }
-    return ctx.state === 'running';
+    this.applyGain();
+    return allRunning;
   }
 
   isAudioSuspended(): boolean {
+    for (const ctx of this.audioContexts) {
+      if (ctx.state === 'suspended') return true;
+    }
     const ctx = this.getAudioContext();
     return Boolean(ctx && ctx.state === 'suspended');
   }

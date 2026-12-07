@@ -45,6 +45,12 @@ export function GamepadRemapperModal({
 
   const startCapture = async (target: BindTarget) => {
     if (!manager) return;
+    if (listeningFor === target) {
+      manager.cancelCapture();
+      setListeningFor(null);
+      return;
+    }
+    manager.cancelCapture();
     setListeningFor(target);
     try {
       const binding = await manager.captureNextInput();
@@ -58,6 +64,21 @@ export function GamepadRemapperModal({
     } finally {
       setListeningFor(null);
     }
+  };
+
+  const clearBinding = (target: BindTarget) => {
+    if (listeningFor === target) {
+      manager?.cancelCapture();
+      setListeningFor(null);
+    }
+    setDraft((prev) => {
+      const nextButtons = { ...prev.buttons };
+      delete nextButtons[target];
+      return {
+        ...prev,
+        buttons: nextButtons,
+      };
+    });
   };
 
   const handleSave = () => {
@@ -132,6 +153,10 @@ export function GamepadRemapperModal({
             </div>
           </div>
 
+          <p className="text-[11px] text-slate-400">
+            Click any control to assign a button, or click <span className="font-semibold text-slate-200">×</span> to unbind it completely.
+          </p>
+
           {/* System Buttons */}
           <div>
             <p className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">
@@ -140,24 +165,44 @@ export function GamepadRemapperModal({
             <div className="grid grid-cols-2 gap-2">
               {system.buttons.map((btn) => {
                 const isListening = listeningFor === btn;
+                const currentBinding = draft.buttons[btn];
                 return (
-                  <button
+                  <div
                     key={btn}
-                    type="button"
-                    onClick={() => void startCapture(btn)}
-                    className={`flex items-center justify-between rounded-xl border px-3 py-2 text-left transition ${
+                    className={`flex items-center rounded-xl border transition ${
                       isListening
                         ? 'border-amber-400 bg-amber-950/40 text-amber-200 animate-pulse'
                         : 'border-slate-800 bg-slate-950/50 text-slate-200 hover:border-indigo-500/60'
                     }`}
                   >
-                    <span className="text-xs font-bold">{btn}</span>
-                    <span className="truncate pl-2 font-mono text-[11px] text-slate-400">
-                      {isListening
-                        ? 'Press button...'
-                        : formatGamepadBinding(draft.buttons[btn])}
-                    </span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => void startCapture(btn)}
+                      className="flex min-w-0 flex-1 items-center justify-between px-3 py-2 text-left"
+                    >
+                      <span className="text-xs font-bold">{btn}</span>
+                      <span
+                        className={`truncate pl-2 font-mono text-[11px] ${
+                          currentBinding ? 'text-slate-400' : 'italic text-slate-500'
+                        }`}
+                      >
+                        {isListening
+                          ? 'Press button...'
+                          : formatGamepadBinding(currentBinding)}
+                      </span>
+                    </button>
+                    {currentBinding && (
+                      <button
+                        type="button"
+                        onClick={() => clearBinding(btn)}
+                        className="mr-1.5 rounded-lg p-1 text-slate-500 transition hover:bg-rose-500/20 hover:text-rose-300"
+                        title={`Unbind ${btn}`}
+                        aria-label={`Unbind ${btn}`}
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
                 );
               })}
             </div>
@@ -171,24 +216,44 @@ export function GamepadRemapperModal({
             <div className="space-y-2">
               {HOTKEY_LABELS.map((hk) => {
                 const isListening = listeningFor === hk.id;
+                const currentBinding = draft.buttons[hk.id];
                 return (
-                  <button
+                  <div
                     key={hk.id}
-                    type="button"
-                    onClick={() => void startCapture(hk.id)}
-                    className={`flex w-full items-center justify-between rounded-xl border px-3.5 py-2 text-left transition ${
+                    className={`flex w-full items-center rounded-xl border transition ${
                       isListening
                         ? 'border-amber-400 bg-amber-950/40 text-amber-200 animate-pulse'
                         : 'border-slate-800 bg-slate-950/50 text-slate-200 hover:border-indigo-500/60'
                     }`}
                   >
-                    <span className="text-xs font-semibold">{hk.label}</span>
-                    <span className="font-mono text-[11px] text-slate-400">
-                      {isListening
-                        ? 'Press button...'
-                        : formatGamepadBinding(draft.buttons[hk.id])}
-                    </span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => void startCapture(hk.id)}
+                      className="flex min-w-0 flex-1 items-center justify-between px-3.5 py-2 text-left"
+                    >
+                      <span className="text-xs font-semibold">{hk.label}</span>
+                      <span
+                        className={`pl-2 font-mono text-[11px] ${
+                          currentBinding ? 'text-slate-400' : 'italic text-slate-500'
+                        }`}
+                      >
+                        {isListening
+                          ? 'Press button...'
+                          : formatGamepadBinding(currentBinding)}
+                      </span>
+                    </button>
+                    {currentBinding && (
+                      <button
+                        type="button"
+                        onClick={() => clearBinding(hk.id)}
+                        className="mr-2 rounded-lg px-1.5 py-1 text-[11px] font-medium text-slate-400 transition hover:bg-rose-500/20 hover:text-rose-300"
+                        title={`Unbind ${hk.label}`}
+                        aria-label={`Unbind ${hk.label}`}
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
                 );
               })}
             </div>

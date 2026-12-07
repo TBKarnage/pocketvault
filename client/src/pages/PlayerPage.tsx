@@ -33,6 +33,7 @@ import {
   DEFAULT_LAYOUT_CONFIG,
   DEFAULT_VIDEO_CONFIG,
   detectDeviceClass,
+  mergeLayoutConfig,
   useAppStore,
   type GamepadMapConfig,
   type LayoutConfig,
@@ -296,9 +297,9 @@ export function PlayerPage({ authData, profile }: PlayerPageProps) {
         setCheats(gameDetail.cheats);
         setSaves(existingSaves);
 
-        const loadedLayout: LayoutConfig = prefs?.layoutJson
-          ? { ...DEFAULT_LAYOUT_CONFIG, ...(prefs.layoutJson as Partial<LayoutConfig>) }
-          : DEFAULT_LAYOUT_CONFIG;
+        const loadedLayout: LayoutConfig = mergeLayoutConfig(
+          prefs?.layoutJson as Partial<LayoutConfig> | null,
+        );
         const loadedVideo: VideoConfig = prefs?.videoJson
           ? { ...DEFAULT_VIDEO_CONFIG, ...(prefs.videoJson as Partial<VideoConfig>) }
           : DEFAULT_VIDEO_CONFIG;
@@ -678,6 +679,11 @@ export function PlayerPage({ authData, profile }: PlayerPageProps) {
     if (b?.isRunning()) {
       b.setVolume(next.volume);
       b.setMuted(next.muted);
+      if (!next.muted && b.isAudioSuspended()) {
+        void b.unlockAudio().then((ok) => {
+          if (ok) setAudioSuspended(false);
+        });
+      }
       b.setRewindEnabled(next.rewindEnabled);
       if (fastForward) {
         b.setFastForward(true, next.fastForwardSpeed);

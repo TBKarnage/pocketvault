@@ -6,11 +6,25 @@ import type { HotkeyAction, VirtualButton } from '@shared/systems.config';
 export type DeviceClass = 'desktop' | 'tablet' | 'mobile';
 export type ScalingMode = 'fit' | 'integer' | 'fill';
 export type VideoFilter = 'crisp' | 'lcd' | 'gba-color' | 'dmg';
+export type DpadStyle = 'cross' | 'joystick' | 'buttons' | 'disc';
+export type TouchButtonStyle = 'classic' | 'minimal' | 'retro';
 
 export interface ClusterPosition {
   x: number; // percentage 0-100
   y: number; // percentage 0-100
-  scale: number; // 0.7 - 1.5
+  scale: number; // 0.6 - 1.6
+}
+
+export interface TouchVisibilityConfig {
+  dpad: boolean;
+  ab: boolean;
+  l: boolean;
+  r: boolean;
+  select: boolean;
+  start: boolean;
+  quickSave: boolean;
+  fastForward: boolean;
+  rewind: boolean;
 }
 
 export interface LayoutConfig {
@@ -21,6 +35,14 @@ export interface LayoutConfig {
   hapticsEnabled: boolean;
   snapToGrid: boolean;
   forceTouchVisible: boolean;
+  dpadStyle: DpadStyle;
+  dpadEightWay: boolean;
+  buttonStyle: TouchButtonStyle;
+  abSpacing: number; // px gap between B and A (4 - 56)
+  abTilt: number; // px vertical offset (-32 to +32)
+  lrSpread: number; // % viewport width (35 - 98)
+  menuSpacing: number; // px gap between SELECT and START (6 - 72)
+  visibility: TouchVisibilityConfig;
   portrait: {
     dpad: ClusterPosition;
     ab: ClusterPosition;
@@ -59,6 +81,18 @@ export interface GamepadMapConfig {
   buttons: Partial<Record<VirtualButton | HotkeyAction, GamepadBinding>>;
 }
 
+export const DEFAULT_TOUCH_VISIBILITY: TouchVisibilityConfig = {
+  dpad: true,
+  ab: true,
+  l: true,
+  r: true,
+  select: true,
+  start: true,
+  quickSave: true,
+  fastForward: true,
+  rewind: true,
+};
+
 export const DEFAULT_LAYOUT_CONFIG: LayoutConfig = {
   viewportScale: 1.0,
   viewportOffsetX: 0,
@@ -67,6 +101,14 @@ export const DEFAULT_LAYOUT_CONFIG: LayoutConfig = {
   hapticsEnabled: true,
   snapToGrid: true,
   forceTouchVisible: false,
+  dpadStyle: 'cross',
+  dpadEightWay: true,
+  buttonStyle: 'classic',
+  abSpacing: 14,
+  abTilt: 14,
+  lrSpread: 90,
+  menuSpacing: 16,
+  visibility: { ...DEFAULT_TOUCH_VISIBILITY },
   portrait: {
     dpad: { x: 20, y: 74, scale: 1.0 },
     ab: { x: 80, y: 73, scale: 1.0 },
@@ -82,6 +124,26 @@ export const DEFAULT_LAYOUT_CONFIG: LayoutConfig = {
     quick: { x: 11, y: 24, scale: 0.85 },
   },
 };
+
+export function mergeLayoutConfig(raw?: Partial<LayoutConfig> | null): LayoutConfig {
+  if (!raw) return DEFAULT_LAYOUT_CONFIG;
+  return {
+    ...DEFAULT_LAYOUT_CONFIG,
+    ...raw,
+    visibility: {
+      ...DEFAULT_TOUCH_VISIBILITY,
+      ...(raw.visibility ?? {}),
+    },
+    portrait: {
+      ...DEFAULT_LAYOUT_CONFIG.portrait,
+      ...(raw.portrait ?? {}),
+    },
+    landscape: {
+      ...DEFAULT_LAYOUT_CONFIG.landscape,
+      ...(raw.landscape ?? {}),
+    },
+  };
+}
 
 export const DEFAULT_VIDEO_CONFIG: VideoConfig = {
   scalingMode: 'fit',
