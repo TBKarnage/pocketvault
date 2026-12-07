@@ -6,6 +6,7 @@ import { useAppStore } from './store/useAppStore';
 import { LandingPage } from './pages/LandingPage';
 import { LibraryPage } from './pages/LibraryPage';
 import { PlayerPage } from './pages/PlayerPage';
+import { LinkCablePage } from './pages/LinkCablePage';
 import { ToastContainer } from './components/ToastContainer';
 
 export function App() {
@@ -90,6 +91,16 @@ export function App() {
           element={
             authData && activeProfile ? (
               <PlayerPage authData={authData} profile={activeProfile} />
+            ) : (
+              <Navigate to="/" replace />
+            )
+          }
+        />
+        <Route
+          path="/link"
+          element={
+            authData && activeProfile ? (
+              <LinkCablePage authData={authData} profile={activeProfile} />
             ) : (
               <Navigate to="/" replace />
             )

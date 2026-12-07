@@ -15,6 +15,12 @@ server {
         proxy_set_header Cf-Access-Jwt-Assertion $http_cf_access_jwt_assertion;
         proxy_set_header Cf-Access-Authenticated-User-Email $http_cf_access_authenticated_user_email;
 
+        # WebSocket support (Link Cable Lobby & Signaling)
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_read_timeout 3600s;
+
         # Required for WASM SharedArrayBuffer + large mod/save uploads
         add_header Cross-Origin-Opener-Policy "same-origin" always;
         add_header Cross-Origin-Embedder-Policy "require-corp" always;

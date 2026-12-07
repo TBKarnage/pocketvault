@@ -5,6 +5,7 @@ import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
 import multipart from '@fastify/multipart';
 import fastifyStatic from '@fastify/static';
+import websocket from '@fastify/websocket';
 import { config } from './config.js';
 import { runMigrations } from './db/index.js';
 import { registerAuthHook } from './plugins/auth.js';
@@ -13,6 +14,7 @@ import { authRoutes } from './routes/auth.js';
 import { cheatsRoutes } from './routes/cheats.js';
 import { gamesRoutes } from './routes/games.js';
 import { healthRoutes } from './routes/health.js';
+import { linkRoutes } from './routes/link.js';
 import { modsRoutes } from './routes/mods.js';
 import { profileRoutes } from './routes/profiles.js';
 import { savesRoutes } from './routes/saves.js';
@@ -41,6 +43,11 @@ async function bootstrap(): Promise<void> {
       fields: 20,
     },
   });
+  await app.register(websocket, {
+    options: {
+      maxPayload: 2 * 1024 * 1024, // 2 MB max WS frame (plenty for .sav sync & signaling)
+    },
+  });
 
   // Cross-Origin Isolation headers required for threaded Libretro WASM (SharedArrayBuffer)
   app.addHook('onSend', async (_request, reply, payload) => {
@@ -54,7 +61,7 @@ async function bootstrap(): Promise<void> {
   // Cloudflare Access JWT verification (or local dev bypass)
   registerAuthHook(app);
 
-  // Register REST API routes
+  // Register REST & WebSocket API routes
   await app.register(healthRoutes);
   await app.register(authRoutes);
   await app.register(profileRoutes);
@@ -64,6 +71,7 @@ async function bootstrap(): Promise<void> {
   await app.register(savesRoutes);
   await app.register(cheatsRoutes);
   await app.register(adminRoutes);
+  await app.register(linkRoutes);
 
   // Serve built React PWA static bundle in production (or when dist exists)
   if (fs.existsSync(config.publicDir)) {

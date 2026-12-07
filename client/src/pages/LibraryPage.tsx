@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
+  Cable,
   Clock,
   Disc,
   Gamepad2,
@@ -122,6 +123,16 @@ export function LibraryPage({ authData, profile }: LibraryPageProps) {
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => navigate('/link')}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-500/40 bg-indigo-950/50 px-3 py-1.5 text-xs font-semibold text-indigo-200 transition hover:border-indigo-400 hover:bg-indigo-900/60"
+              title="Link Cable Multiplayer (LAN & Internet)"
+            >
+              <Cable className="h-3.5 w-3.5 text-indigo-400" />
+              <span className="hidden sm:inline">Link Cable</span>
+            </button>
+
             {canManageProfiles && (
               <button
                 type="button"

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
+  Cable,
   ChevronDown,
   ChevronUp,
   FastForward,
@@ -706,7 +707,7 @@ export function PlayerPage({ authData, profile }: PlayerPageProps) {
     }
   };
 
-  const handleExitToLibrary = async () => {
+  const handleExitTo = async (destination: string) => {
     if (exitingRef.current) return;
     exitingRef.current = true;
 
@@ -748,8 +749,18 @@ export function PlayerPage({ authData, profile }: PlayerPageProps) {
         // ignore exit errors
       }
       bridgeRef.current = null;
-      navigate('/library');
+      navigate(destination);
     }
+  };
+
+  const handleExitToLibrary = () => handleExitTo('/library');
+
+  const handleOpenLinkCable = () => {
+    const sp = new URLSearchParams();
+    if (gameId) sp.set('gameId', gameId);
+    if (modId) sp.set('modId', modId);
+    const qs = sp.toString();
+    return handleExitTo(`/link${qs ? `?${qs}` : ''}`);
   };
 
   // Compute exact canvas viewport sizing (Fit / Integer Scale / Fill)
@@ -947,6 +958,17 @@ export function PlayerPage({ authData, profile }: PlayerPageProps) {
                 <span className="hidden md:inline">Cheats</span>
               </button>
             )}
+
+            <button
+              type="button"
+              disabled={exitingState !== null}
+              onClick={() => void handleOpenLinkCable()}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-500/40 bg-indigo-950/60 px-2.5 py-2 text-xs font-semibold text-indigo-200 hover:border-indigo-400 hover:bg-indigo-900/60 disabled:opacity-60"
+              title="Link Cable Multiplayer (Save & Open Link Lobby)"
+            >
+              <Cable className="h-4 w-4 text-indigo-400" />
+              <span className="hidden lg:inline">Link</span>
+            </button>
 
             <button
               type="button"
