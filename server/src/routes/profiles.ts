@@ -45,7 +45,7 @@ const verifyPinSchema = z.object({
 });
 
 const preferencesPutSchema = z.object({
-  deviceClass: z.enum(['desktop', 'tablet', 'mobile']),
+  deviceClass: z.enum(['desktop', 'tablet', 'mobile', 'tv']),
   layoutJson: z.unknown().optional(),
   videoJson: z.unknown().optional(),
   gamepadMapJson: z.unknown().optional(),
@@ -252,7 +252,7 @@ export async function profileRoutes(app: FastifyInstance): Promise<void> {
     if (!isValidUuid(profileId)) {
       return reply.code(400).send({ error: 'INVALID_ID' });
     }
-    if (!['desktop', 'tablet', 'mobile'].includes(deviceClass)) {
+    if (!['desktop', 'tablet', 'mobile', 'tv'].includes(deviceClass)) {
       return reply.code(400).send({ error: 'INVALID_DEVICE_CLASS' });
     }
 
@@ -264,7 +264,10 @@ export async function profileRoutes(app: FastifyInstance): Promise<void> {
       .where(
         and(
           eq(profilePreferences.profileId, profileId),
-          eq(profilePreferences.deviceClass, deviceClass as 'desktop' | 'tablet' | 'mobile'),
+          eq(
+            profilePreferences.deviceClass,
+            deviceClass as 'desktop' | 'tablet' | 'mobile' | 'tv',
+          ),
         ),
       )
       .get();

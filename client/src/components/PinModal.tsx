@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Delete, Lock, X } from 'lucide-react';
 import { api, type ProfileDto } from '../api/client';
 import { ProfileAvatar } from './ProfileAvatar';
+import { useNavAction, useNavBackHandler } from '../input/SpatialNavProvider';
 
 interface PinModalProps {
   profile: ProfileDto;
@@ -14,35 +15,63 @@ export function PinModal({ profile, onSuccess, onClose }: PinModalProps) {
   const [error, setError] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
 
-  const handleDigit = async (d: string) => {
-    if (verifying || digits.length >= 4) return;
-    const next = digits + d;
-    setDigits(next);
-    setError(null);
+  const handleDigit = useCallback(
+    async (d: string) => {
+      if (verifying || digits.length >= 4) return;
+      const next = digits + d;
+      setDigits(next);
+      setError(null);
 
-    if (next.length === 4) {
-      setVerifying(true);
-      try {
-        await api.verifyProfilePin(profile.id, next);
-        onSuccess();
-      } catch {
-        setError('Incorrect 4-digit PIN');
-        setDigits('');
-      } finally {
-        setVerifying(false);
+      if (next.length === 4) {
+        setVerifying(true);
+        try {
+          await api.verifyProfilePin(profile.id, next);
+          onSuccess();
+        } catch {
+          setError('Incorrect 4-digit PIN');
+          setDigits('');
+        } finally {
+          setVerifying(false);
+        }
       }
-    }
-  };
+    },
+    [digits, onSuccess, profile.id, verifying],
+  );
 
-  const handleBackspace = () => {
+  const handleBackspace = useCallback(() => {
     if (verifying) return;
     setDigits((prev) => prev.slice(0, -1));
     setError(null);
-  };
+  }, [verifying]);
+
+  useNavBackHandler(onClose, true);
+  useNavAction('X', handleBackspace, true);
+
+  // Support hardware keyboard / TV remote number pad digits
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (/^[0-9]$/.test(e.key)) {
+        e.preventDefault();
+        void handleDigit(e.key);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleDigit]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
-      <div className="relative w-full max-w-xs rounded-2xl border border-slate-700/70 bg-slate-900 p-6 shadow-2xl">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Enter PIN for ${profile.displayName}`}
+        data-nav-scope="modal"
+        onClick={(e) => e.stopPropagation()}
+        className="relative w-full max-w-xs rounded-2xl border border-slate-700/70 bg-slate-900 p-6 shadow-2xl"
+      >
         <button
           type="button"
           onClick={onClose}
@@ -83,6 +112,7 @@ export function PinModal({ profile, onSuccess, onClose }: PinModalProps) {
               <button
                 key={d}
                 type="button"
+                data-nav-autofocus={d === '1' ? 'true' : undefined}
                 disabled={verifying}
                 onClick={() => void handleDigit(d)}
                 className="flex h-12 items-center justify-center rounded-xl border border-slate-700/70 bg-slate-800/80 text-lg font-semibold text-white transition active:scale-95 hover:bg-slate-700"

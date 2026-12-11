@@ -8,7 +8,7 @@ export function ToastContainer() {
   if (toasts.length === 0) return null;
 
   return (
-    <div className="pointer-events-none fixed right-4 top-4 z-[90] flex max-w-sm flex-col gap-2">
+    <div className="pointer-events-none fixed right-4 top-[4.25rem] z-[90] flex max-w-sm flex-col gap-2">
       {toasts.map((t) => {
         const Icon =
           t.type === 'success'

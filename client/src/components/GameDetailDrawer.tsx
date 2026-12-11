@@ -21,6 +21,8 @@ import { listProfileSaves, removeSaveSlot, renameSaveSlot } from '../storage/sav
 import { GameArtImage } from './ProceduralArt';
 import { CheatsDrawer } from './CheatsDrawer';
 import { formatRelativeTime } from './SavesDrawer';
+import { NavHintBar, type NavHintItem } from './NavHintBar';
+import { useNavAction, useNavBackHandler } from '../input/SpatialNavProvider';
 
 interface GameDetailDrawerProps {
   gameId: string;
@@ -28,6 +30,15 @@ interface GameDetailDrawerProps {
   isAdmin: boolean;
   onClose: () => void;
 }
+
+const GAME_DETAIL_HINTS: NavHintItem[] = [
+  { gamepadKey: 'D-Pad', remoteKey: '▲▼◄►', label: 'Move' },
+  { gamepadKey: 'A', remoteKey: 'OK', label: 'Select', tone: 'primary' },
+  { gamepadKey: 'Start', label: 'Play / Resume' },
+  { gamepadKey: 'X', label: 'Favorite', tone: 'accent' },
+  { gamepadKey: 'Y', label: 'Cheats' },
+  { gamepadKey: 'B', remoteKey: 'Back', label: 'Close', tone: 'danger' },
+];
 
 export function GameDetailDrawer({
   gameId,
@@ -93,6 +104,7 @@ export function GameDetailDrawer({
   const sys = game ? getSystemById(game.systemId) : undefined;
   const canManageMods = !profile.isKidLocked || isAdmin;
   const canDeleteSaves = !profile.isKidLocked || isAdmin;
+  const canConfigureCheats = !profile.isKidLocked || profile.allowCheatsWhenLocked || isAdmin;
 
   const stateSaves = saves.filter((s) => s.saveType === 'autosave' || s.saveType === 'state');
   const latestResumeSave = stateSaves[0] ?? null;
@@ -112,6 +124,11 @@ export function GameDetailDrawer({
     await refetch();
     await queryClient.invalidateQueries({ queryKey: ['games'] });
   };
+
+  useNavBackHandler(onClose, !showCheats);
+  useNavAction('START', () => launchGame(latestResumeSave?.id ?? null), !showCheats && Boolean(game));
+  useNavAction('X', () => void handleToggleFavorite(), !showCheats && Boolean(game));
+  useNavAction('Y', () => setShowCheats(true), !showCheats && Boolean(game) && canConfigureCheats);
 
   const handleUploadMod = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -206,6 +223,10 @@ export function GameDetailDrawer({
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={game?.title || 'Game Details'}
+        data-nav-scope="modal"
         className="flex h-full w-full max-w-xl flex-col border-l border-slate-700/70 bg-slate-900 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
@@ -263,7 +284,7 @@ export function GameDetailDrawer({
             Loading cartridge details...
           </div>
         ) : (
-          <div className="flex-1 space-y-6 overflow-y-auto p-5">
+          <div className="pv-nav-bottom-pad flex-1 space-y-6 overflow-y-auto p-5">
             {/* Hero Header */}
             <div className="flex gap-4">
               <div className="h-36 w-28 shrink-0 overflow-hidden rounded-xl border border-slate-700/80 shadow-lg">
@@ -295,6 +316,7 @@ export function GameDetailDrawer({
                   {latestResumeSave && (
                     <button
                       type="button"
+                      data-nav-autofocus="true"
                       onClick={() => launchGame(latestResumeSave.id)}
                       className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-bold text-white shadow-lg shadow-indigo-950/50 transition hover:bg-indigo-500 active:scale-[0.98]"
                     >
@@ -303,6 +325,7 @@ export function GameDetailDrawer({
                   )}
                   <button
                     type="button"
+                    data-nav-autofocus={!latestResumeSave ? 'true' : undefined}
                     onClick={() => launchGame(null)}
                     className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition active:scale-[0.98] ${
                       latestResumeSave
@@ -523,46 +546,46 @@ export function GameDetailDrawer({
                 {data.mods.map((mod) => (
                   <div
                     key={mod.id}
-                    onClick={() => setSelectedModId(mod.id)}
-                    className={`flex cursor-pointer items-center justify-between rounded-xl border px-3.5 py-2.5 transition ${
+                    className={`flex items-center justify-between rounded-xl border transition ${
                       selectedModId === mod.id
                         ? 'border-fuchsia-500 bg-fuchsia-950/25 text-white'
                         : 'border-slate-800 bg-slate-950/40 text-slate-300 hover:border-slate-700'
                     }`}
                   >
-                    <div className="min-w-0 flex-1 pr-2">
-                      <div className="flex items-center gap-2">
-                        <p className="truncate text-sm font-semibold">{mod.name}</p>
-                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold uppercase text-fuchsia-300">
-                          .{mod.patchFormat}
-                        </span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedModId(mod.id)}
+                      className="flex min-w-0 flex-1 items-center justify-between px-3.5 py-2.5 text-left"
+                    >
+                      <div className="min-w-0 flex-1 pr-2">
+                        <div className="flex items-center gap-2">
+                          <p className="truncate text-sm font-semibold">{mod.name}</p>
+                          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold uppercase text-fuchsia-300">
+                            .{mod.patchFormat}
+                          </span>
+                        </div>
+                        {mod.description && (
+                          <p className="mt-0.5 truncate text-[11px] text-slate-400">{mod.description}</p>
+                        )}
                       </div>
-                      {mod.description && (
-                        <p className="mt-0.5 truncate text-[11px] text-slate-400">{mod.description}</p>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {isAdmin && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void handleDeleteMod(mod.id);
-                          }}
-                          className="rounded p-1 text-slate-500 hover:bg-rose-950/60 hover:text-rose-400"
-                          aria-label={`Delete mod ${mod.name}`}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      )}
                       <div
-                        className={`h-4 w-4 rounded-full border-2 ${
+                        className={`h-4 w-4 shrink-0 rounded-full border-2 ${
                           selectedModId === mod.id
                             ? 'border-fuchsia-400 bg-fuchsia-400'
                             : 'border-slate-600'
                         }`}
                       />
-                    </div>
+                    </button>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteMod(mod.id)}
+                        className="mr-2 rounded p-1.5 text-slate-500 hover:bg-rose-950/60 hover:text-rose-400"
+                        aria-label={`Delete mod ${mod.name}`}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>
@@ -692,6 +715,8 @@ export function GameDetailDrawer({
           onClose={() => setShowCheats(false)}
         />
       )}
+
+      {!showCheats && <NavHintBar hints={GAME_DETAIL_HINTS} className="z-[60]" />}
     </div>
   );
 }

@@ -17,12 +17,15 @@ import { api, type ArtworkSyncStatusDto, type ProfileDto, type ProfileRole } fro
 import { useAppStore } from '../store/useAppStore';
 import { ACCENT_COLORS, AVATAR_OPTIONS, ProfileAvatar } from './ProfileAvatar';
 import { formatRelativeTime } from './SavesDrawer';
+import { useNavAction, useNavBackHandler } from '../input/SpatialNavProvider';
 
 interface AdminModalProps {
   profiles: ProfileDto[];
   canManageGlobal: boolean;
   onClose: () => void;
 }
+
+const ADMIN_TABS = ['profiles', 'library', 'audit'] as const;
 
 export function AdminModal({ profiles, canManageGlobal, onClose }: AdminModalProps) {
   const queryClient = useQueryClient();
@@ -43,6 +46,33 @@ export function AdminModal({ profiles, canManageGlobal, onClose }: AdminModalPro
   const [scanning, setScanning] = useState(false);
   const [syncingArt, setSyncingArt] = useState(false);
   const [lastArtResult, setLastArtResult] = useState<ArtworkSyncStatusDto | null>(null);
+
+  useNavBackHandler(() => {
+    if (editingId) {
+      setEditingId(null);
+      return;
+    }
+    onClose();
+  }, true);
+
+  useNavAction(
+    'LB',
+    () => {
+      if (!canManageGlobal) return;
+      const idx = ADMIN_TABS.indexOf(tab);
+      setTab(ADMIN_TABS[(idx - 1 + ADMIN_TABS.length) % ADMIN_TABS.length]);
+    },
+    canManageGlobal && !editingId,
+  );
+  useNavAction(
+    'RB',
+    () => {
+      if (!canManageGlobal) return;
+      const idx = ADMIN_TABS.indexOf(tab);
+      setTab(ADMIN_TABS[(idx + 1) % ADMIN_TABS.length]);
+    },
+    canManageGlobal && !editingId,
+  );
 
   const { data: stats, refetch: refetchStats } = useQuery({
     queryKey: ['adminStats'],
@@ -202,6 +232,10 @@ export function AdminModal({ profiles, canManageGlobal, onClose }: AdminModalPro
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={canManageGlobal ? 'Manage Profiles & Library' : 'Manage Your Profiles'}
+        data-nav-scope="modal"
         className="flex max-h-[90dvh] w-full max-w-2xl flex-col rounded-2xl border border-slate-700/80 bg-slate-900 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >

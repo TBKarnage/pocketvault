@@ -12,6 +12,7 @@ import {
 import { getSystemById } from '@shared/systems.config';
 import { api, type CheatDto, type ProfileDto } from '../api/client';
 import { useAppStore } from '../store/useAppStore';
+import { useNavBackHandler } from '../input/SpatialNavProvider';
 
 interface CheatsDrawerProps {
   gameId: string;
@@ -48,6 +49,14 @@ export function CheatsDrawer({
   const [requiresReboot, setRequiresReboot] = useState(false);
   const [saving, setSaving] = useState(false);
   const chtInputRef = useRef<HTMLInputElement | null>(null);
+
+  useNavBackHandler(() => {
+    if (showAddForm) {
+      setShowAddForm(false);
+      return;
+    }
+    onClose();
+  }, true);
 
   const cheatsDisabledByLock = profile.isKidLocked && !profile.allowCheatsWhenLocked && !isAdmin;
 
@@ -158,8 +167,18 @@ export function CheatsDrawer({
   };
 
   return (
-    <div className="fixed inset-0 z-[70] flex justify-end bg-slate-950/70 backdrop-blur-xs">
-      <div className="flex h-full w-full max-w-md flex-col border-l border-slate-700/70 bg-slate-900 shadow-2xl">
+    <div
+      className="fixed inset-0 z-[70] flex justify-end bg-slate-950/70 backdrop-blur-xs"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={isLiveInGame ? 'Live Cheats' : 'Pre-Game Cheats'}
+        data-nav-scope="modal"
+        onClick={(e) => e.stopPropagation()}
+        className="flex h-full w-full max-w-md flex-col border-l border-slate-700/70 bg-slate-900 shadow-2xl"
+      >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
           <div className="flex items-center gap-2.5">

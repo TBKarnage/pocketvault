@@ -1,6 +1,6 @@
 # PocketVault
 
-Self-hosted, Dockerized web emulator for **Game Boy (GB)**, **Game Boy Color (GBC)**, and **Game Boy Advance (GBA)** designed for desktop browsers, tablets (including iPadOS Safari PWA), and phones.
+Self-hosted, Dockerized web emulator for **Game Boy (GB)**, **Game Boy Color (GBC)**, and **Game Boy Advance (GBA)** designed for desktop browsers, tablets (including iPadOS Safari PWA), phones, and Google TV / Android TV boxes (including Onn 4K Pro).
 
 ## Key Features
 - **Libretro WASM Core (`mgba_libretro`)** served strictly same-origin (`/cores/mgba_libretro.{js,wasm}`) behind a clean `EmulatorBridge` interface.
@@ -9,7 +9,8 @@ Self-hosted, Dockerized web emulator for **Game Boy (GB)**, **Game Boy Color (GB
 - **In-Memory ROM Mod Patching** — upload `.ips`, `.bps`, `.ups`, or `.xdelta` patches per game with CRC32/Adler32 validation and isolated save namespaces (`<game_id>__<mod_id_or_vanilla>`).
 - **Live Cheats Menu** — auto-matched cheats, Libretro `.cht` import, and custom GameShark/Action Replay/CodeBreaker/Game Genie codes toggleable live mid-game without restarting.
 - **Family Profiles & Cross-Device Saves** — Netflix-style profile picker with optional 4-digit PIN, Kid-Lock mode, atomic server writes, PNG save-state thumbnails, custom slot labels, ZIP backup export, plus optional Local (`IndexedDB`) and Hybrid storage modes.
-- **Deep Customization & Controllers** — draggable/resizable touch layout editor saved per profile & device class, LCD pixel grid / GBA color correction / DMG palette filters, integer scaling, fast-forward (2×/3×/4×), rewind buffer, and plug-and-play Web Gamepad API with per-profile button remapping.
+- **Full Controller Browsing & Google TV / Onn 4K Pro Mode** — browse profiles, game libraries, filters, game sheets, saves, cheats, and settings using any plugged-in/Bluetooth gamepad or Google TV D-Pad remote, with automatic TV detection, overscan-safe 10-foot UI, safe `L3+R3` / `Hold Select+Start` / `Remote Back` pause menu triggers, and automatic touch-control hiding.
+- **Clean Grouped In-Game Menus & Customization** — uncluttered mobile portrait top bar with grouped Game, Controls, and Display/Audio menus, draggable/resizable touch layout editor saved per profile & device class, LCD pixel grid / GBA color correction / DMG palette filters, integer scaling, fast-forward (2×/3×/4×), rewind buffer, and per-profile button remapping.
 - **Cloudflare Access Zero Trust** — RS256 JWKS verification of `Cf-Access-Jwt-Assertion` / `CF_Authorization`, plus `AUTH_MODE=dev` for local LAN testing.
 
 ## Quick Start (Local Development)

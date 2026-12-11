@@ -2,8 +2,11 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { ProfileDto } from '../api/client';
 import type { HotkeyAction, VirtualButton } from '@shared/systems.config';
+import { resolveTvMode, type TvModePreference } from '../input/tvDetection';
 
-export type DeviceClass = 'desktop' | 'tablet' | 'mobile';
+export type DeviceClass = 'desktop' | 'tablet' | 'mobile' | 'tv';
+export type InputMode = 'pointer' | 'gamepad' | 'remote';
+export type { TvModePreference };
 export type ScalingMode = 'fit' | 'integer' | 'fill';
 export type VideoFilter = 'crisp' | 'lcd' | 'gba-color' | 'dmg';
 export type DpadStyle = 'cross' | 'joystick' | 'buttons' | 'disc';
@@ -190,17 +193,24 @@ interface AppState {
   galleryView: 'grid' | 'list';
   artType: 'box' | 'cart';
   selectedSystem: string;
+  tvModePreference: TvModePreference;
+  inputMode: InputMode;
+  connectedGamepadName: string | null;
   toasts: ToastItem[];
   setActiveProfile: (profile: ProfileDto | null) => void;
   setGalleryView: (view: 'grid' | 'list') => void;
   setArtType: (art: 'box' | 'cart') => void;
   setSelectedSystem: (systemId: string) => void;
+  setTvModePreference: (pref: TvModePreference) => void;
+  setInputMode: (mode: InputMode) => void;
+  setConnectedGamepadName: (name: string | null) => void;
   addToast: (toast: Omit<ToastItem, 'id'>) => void;
   dismissToast: (id: string) => void;
 }
 
-export function detectDeviceClass(): DeviceClass {
+export function detectDeviceClass(tvModePref: TvModePreference = 'auto'): DeviceClass {
   if (typeof window === 'undefined') return 'desktop';
+  if (resolveTvMode(tvModePref)) return 'tv';
   const hasCoarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
   const maxDim = Math.max(window.innerWidth, window.innerHeight);
   const minDim = Math.min(window.innerWidth, window.innerHeight);
@@ -217,6 +227,9 @@ export const useAppStore = create<AppState>()(
       galleryView: 'grid',
       artType: 'box',
       selectedSystem: 'all',
+      tvModePreference: 'auto',
+      inputMode: resolveTvMode('auto') ? 'remote' : 'pointer',
+      connectedGamepadName: null,
       toasts: [],
       setActiveProfile: (profile) =>
         set({
@@ -226,6 +239,9 @@ export const useAppStore = create<AppState>()(
       setGalleryView: (galleryView) => set({ galleryView }),
       setArtType: (artType) => set({ artType }),
       setSelectedSystem: (selectedSystem) => set({ selectedSystem }),
+      setTvModePreference: (tvModePreference) => set({ tvModePreference }),
+      setInputMode: (inputMode) => set({ inputMode }),
+      setConnectedGamepadName: (connectedGamepadName) => set({ connectedGamepadName }),
       addToast: (toast) => {
         const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
         set((state) => ({ toasts: [...state.toasts.slice(-3), { ...toast, id }] }));
@@ -243,6 +259,7 @@ export const useAppStore = create<AppState>()(
         galleryView: state.galleryView,
         artType: state.artType,
         selectedSystem: state.selectedSystem,
+        tvModePreference: state.tvModePreference,
       }),
     },
   ),

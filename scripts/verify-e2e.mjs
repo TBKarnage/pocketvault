@@ -393,6 +393,23 @@ async function run() {
     assert.equal(crossGames.status, 403);
     console.log('✓ Strict per-user scoping & 3-tier profileRole verified (403 on cross-user access)');
 
+    // 10c. Verify 'tv' deviceClass preference persistence (Google TV / Onn 4K Pro)
+    const tvPrefPut = await fetch(`${baseUrl}/api/profiles/${dadProfile.id}/preferences`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        deviceClass: 'tv',
+        videoJson: { scalingMode: 'integer', filter: 'lcd', volume: 0.9, muted: false },
+      }),
+    });
+    assert.equal(tvPrefPut.status, 200);
+    const tvPrefGet = await (
+      await fetch(`${baseUrl}/api/profiles/${dadProfile.id}/preferences?deviceClass=tv`)
+    ).json();
+    assert.equal(tvPrefGet.deviceClass, 'tv');
+    assert.equal(tvPrefGet.videoJson.scalingMode, 'integer');
+    console.log('✓ TV deviceClass preferences persistence verified');
+
     // 11. Verify Cloudflare Access production auth gate rejects unauthenticated requests
     serverProc.kill('SIGTERM');
     await new Promise((r) => setTimeout(r, 400));

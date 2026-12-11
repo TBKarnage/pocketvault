@@ -383,10 +383,10 @@ export const api = {
     }),
 
   // Preferences
-  getPreferences: (profileId: string, deviceClass: 'desktop' | 'tablet' | 'mobile') =>
+  getPreferences: (profileId: string, deviceClass: 'desktop' | 'tablet' | 'mobile' | 'tv') =>
     requestJson<{
       profileId: string;
-      deviceClass: 'desktop' | 'tablet' | 'mobile';
+      deviceClass: 'desktop' | 'tablet' | 'mobile' | 'tv';
       layoutJson: Record<string, unknown> | null;
       videoJson: Record<string, unknown> | null;
       gamepadMapJson: Record<string, unknown> | null;
@@ -396,7 +396,7 @@ export const api = {
   savePreferences: (
     profileId: string,
     body: {
-      deviceClass: 'desktop' | 'tablet' | 'mobile';
+      deviceClass: 'desktop' | 'tablet' | 'mobile' | 'tv';
       layoutJson?: unknown;
       videoJson?: unknown;
       gamepadMapJson?: unknown;

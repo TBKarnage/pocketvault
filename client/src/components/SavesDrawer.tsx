@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ProfileDto, SaveSlotDto } from '../api/client';
+import { useNavBackHandler } from '../input/SpatialNavProvider';
 
 interface SavesDrawerProps {
   profile: ProfileDto;
@@ -57,6 +58,14 @@ export function SavesDrawer({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftLabel, setDraftLabel] = useState('');
 
+  useNavBackHandler(() => {
+    if (editingId) {
+      setEditingId(null);
+      return;
+    }
+    onClose();
+  }, true);
+
   const autoSave = saves.find((s) => s.saveType === 'autosave');
   const sramSave = saves.find((s) => s.saveType === 'sram');
   const slotMap = new Map<number, SaveSlotDto>();
@@ -74,8 +83,18 @@ export function SavesDrawer({
   };
 
   return (
-    <div className="fixed inset-0 z-[70] flex justify-end bg-slate-950/70 backdrop-blur-xs">
-      <div className="flex h-full w-full max-w-md flex-col border-l border-slate-700/70 bg-slate-900 shadow-2xl">
+    <div
+      className="fixed inset-0 z-[70] flex justify-end bg-slate-950/70 backdrop-blur-xs"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Save States & Battery"
+        data-nav-scope="modal"
+        onClick={(e) => e.stopPropagation()}
+        className="flex h-full w-full max-w-md flex-col border-l border-slate-700/70 bg-slate-900 shadow-2xl"
+      >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
           <div>

@@ -6,6 +6,7 @@ import {
   type GamepadMapConfig,
 } from '../store/useAppStore';
 import { formatGamepadBinding, type GamepadManager } from '../emulator/GamepadManager';
+import { useNavBackHandler, useSpatialNav } from '../input/SpatialNavProvider';
 
 interface GamepadRemapperModalProps {
   system: SystemDefinition;
@@ -34,14 +35,37 @@ export function GamepadRemapperModal({
   onSave,
   onClose,
 }: GamepadRemapperModalProps) {
+  const { setGamepadCaptureActive } = useSpatialNav();
   const [draft, setDraft] = useState<GamepadMapConfig>(config);
   const [listeningFor, setListeningFor] = useState<BindTarget | null>(null);
+
+  // Pause UI spatial nav while waiting for a raw physical button press
+  useEffect(() => {
+    setGamepadCaptureActive(listeningFor !== null);
+    return () => setGamepadCaptureActive(false);
+  }, [listeningFor, setGamepadCaptureActive]);
 
   useEffect(() => {
     return () => {
       manager?.cancelCapture();
     };
   }, [manager]);
+
+  // Allow Escape to cancel active capture without closing the whole modal
+  useEffect(() => {
+    if (!listeningFor) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' || e.key === 'GoBack') {
+        e.preventDefault();
+        manager?.cancelCapture();
+        setListeningFor(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [listeningFor, manager]);
+
+  useNavBackHandler(onClose, listeningFor === null);
 
   const startCapture = async (target: BindTarget) => {
     if (!manager) return;
@@ -87,8 +111,18 @@ export function GamepadRemapperModal({
   };
 
   return (
-    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
-      <div className="flex max-h-[90dvh] w-full max-w-lg flex-col rounded-2xl border border-slate-700/80 bg-slate-900 shadow-2xl">
+    <div
+      className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Controller Mapping"
+        data-nav-scope="modal"
+        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[90dvh] w-full max-w-lg flex-col rounded-2xl border border-slate-700/80 bg-slate-900 shadow-2xl"
+      >
         <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
           <div className="flex items-center gap-2.5">
             <Gamepad2 className="h-5 w-5 text-indigo-400" />
@@ -105,6 +139,7 @@ export function GamepadRemapperModal({
             type="button"
             onClick={onClose}
             className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+            aria-label="Close controller mapping"
           >
             <X className="h-5 w-5" />
           </button>
@@ -121,6 +156,7 @@ export function GamepadRemapperModal({
               <button
                 type="button"
                 role="switch"
+                data-nav-autofocus="true"
                 aria-checked={draft.analogToDpad}
                 onClick={() => setDraft((p) => ({ ...p, analogToDpad: !p.analogToDpad }))}
                 className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
@@ -141,6 +177,8 @@ export function GamepadRemapperModal({
                 type="range"
                 min={5}
                 max={60}
+                step={5}
+                aria-label="Stick Deadzone"
                 value={Math.round(draft.deadzone * 100)}
                 onChange={(e) =>
                   setDraft((p) => ({ ...p, deadzone: Number(e.target.value) / 100 }))
@@ -153,8 +191,10 @@ export function GamepadRemapperModal({
             </div>
           </div>
 
-          <p className="text-[11px] text-slate-400">
-            Click any control to assign a button, or click <span className="font-semibold text-slate-200">×</span> to unbind it completely.
+          <p className="text-[11px] leading-relaxed text-slate-400">
+            Select any control to assign a button, or <span className="font-semibold text-slate-200">×</span> to unbind it.
+            On Google TV / Android TV, <span className="font-mono text-indigo-300">L3 + R3</span> or holding{' '}
+            <span className="font-mono text-indigo-300">Select + Start</span> always opens the Pause Menu safely.
           </p>
 
           {/* System Buttons */}

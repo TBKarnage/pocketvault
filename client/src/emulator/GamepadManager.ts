@@ -6,6 +6,7 @@ export interface GamepadCallbacks {
   onDisconnect: (gamepadName: string) => void;
   onButtonChange: (button: VirtualButton, pressed: boolean) => void;
   onHotkeyPress: (action: HotkeyAction, pressed: boolean) => void;
+  onAnyInput?: () => void;
 }
 
 const VIRTUAL_BUTTONS: VirtualButton[] = [
@@ -31,7 +32,8 @@ const HOTKEY_ACTIONS: HotkeyAction[] = [
 
 /**
  * Web Gamepad API manager with `requestAnimationFrame` polling, hotplug detection,
- * analog stick -> D-Pad translation with deadzone, and live button capture for remapping.
+ * analog stick -> D-Pad translation with deadzone, safe TV/controller menu combos
+ * (L3+R3 or hold Select+Start), and live button capture for remapping.
  */
 export class GamepadManager {
   private map: GamepadMapConfig;
@@ -40,6 +42,10 @@ export class GamepadManager {
   private connectedIndices = new Map<number, string>();
   private prevVirtualState = new Map<VirtualButton, boolean>();
   private prevHotkeyState = new Map<HotkeyAction, boolean>();
+  private suppressed = false;
+  private prevStickCombo = false;
+  private startSelectHoldStart: number | null = null;
+  private startSelectComboFired = false;
 
   // Capture mode for interactive button remapping
   private captureResolve: ((binding: GamepadBinding) => void) | null = null;
@@ -56,13 +62,7 @@ export class GamepadManager {
   private handleDisconnected = (e: GamepadEvent) => {
     const name = this.connectedIndices.get(e.gamepad.index) || e.gamepad.id;
     this.connectedIndices.delete(e.gamepad.index);
-    // Release any held virtual buttons
-    for (const btn of VIRTUAL_BUTTONS) {
-      if (this.prevVirtualState.get(btn)) {
-        this.prevVirtualState.set(btn, false);
-        this.callbacks.onButtonChange(btn, false);
-      }
-    }
+    this.releaseAllHeldButtons();
     this.callbacks.onDisconnect(name);
   };
 
@@ -73,6 +73,46 @@ export class GamepadManager {
 
   updateMap(map: GamepadMapConfig): void {
     this.map = map;
+  }
+
+  /**
+   * Suppresses forwarding gameplay inputs/hotkeys while in-game UI menus or drawers are open,
+   * releasing any held virtual buttons so gameplay never sticks.
+   */
+  setSuppressed(suppressed: boolean): void {
+    if (this.suppressed === suppressed) return;
+    this.suppressed = suppressed;
+    if (suppressed) {
+      this.releaseAllHeldButtons();
+    } else {
+      // Snapshot currently pressed combo/menu buttons so releasing them won't re-trigger immediately
+      const gp = this.getActiveGamepad();
+      if (gp) {
+        this.prevStickCombo = Boolean(gp.buttons[10]?.pressed && gp.buttons[11]?.pressed);
+        for (const hk of HOTKEY_ACTIONS) {
+          this.prevHotkeyState.set(hk, this.isBindingPressed(gp, this.map.buttons[hk]));
+        }
+      }
+      this.startSelectHoldStart = null;
+      this.startSelectComboFired = false;
+    }
+  }
+
+  private releaseAllHeldButtons(): void {
+    for (const btn of VIRTUAL_BUTTONS) {
+      if (this.prevVirtualState.get(btn)) {
+        this.prevVirtualState.set(btn, false);
+        this.callbacks.onButtonChange(btn, false);
+      }
+    }
+    for (const hk of HOTKEY_ACTIONS) {
+      if (this.prevHotkeyState.get(hk)) {
+        this.prevHotkeyState.set(hk, false);
+        if (hk === 'FAST_FORWARD' || hk === 'REWIND') {
+          this.callbacks.onHotkeyPress(hk, false);
+        }
+      }
+    }
   }
 
   getConnectedName(): string | null {
@@ -176,9 +216,15 @@ export class GamepadManager {
       return;
     }
 
+    // While in-game menus/drawers are open, let SpatialNavProvider handle UI navigation
+    if (this.suppressed) {
+      return;
+    }
+
     const deadzone = this.map.deadzone ?? 0.25;
     const ax0 = gp.axes[0] ?? 0;
     const ax1 = gp.axes[1] ?? 0;
+    let anyPressed = false;
 
     for (const btn of VIRTUAL_BUTTONS) {
       let pressed = this.isBindingPressed(gp, this.map.buttons[btn]);
@@ -191,6 +237,8 @@ export class GamepadManager {
         if (btn === 'DOWN' && ax1 > deadzone) pressed = true;
       }
 
+      if (pressed) anyPressed = true;
+
       const prev = this.prevVirtualState.get(btn) ?? false;
       if (pressed !== prev) {
         this.prevVirtualState.set(btn, pressed);
@@ -200,11 +248,43 @@ export class GamepadManager {
 
     for (const hk of HOTKEY_ACTIONS) {
       const pressed = this.isBindingPressed(gp, this.map.buttons[hk]);
+      if (pressed) anyPressed = true;
       const prev = this.prevHotkeyState.get(hk) ?? false;
       if (pressed !== prev) {
         this.prevHotkeyState.set(hk, pressed);
         this.callbacks.onHotkeyPress(hk, pressed);
       }
+    }
+
+    // Safe TV/Controller Menu Combo 1: L3 + R3 pressed together (avoids Android TV Home exit)
+    const stickCombo = Boolean(
+      (gp.buttons[10]?.pressed || (gp.buttons[10]?.value ?? 0) > 0.5) &&
+        (gp.buttons[11]?.pressed || (gp.buttons[11]?.value ?? 0) > 0.5),
+    );
+    if (stickCombo && !this.prevStickCombo) {
+      anyPressed = true;
+      this.callbacks.onHotkeyPress('OPEN_MENU', true);
+    }
+    this.prevStickCombo = stickCombo;
+
+    // Safe TV/Controller Menu Combo 2: Hold Select + Start together for 550ms (works on retro pads without L3/R3)
+    const selectDown = this.isBindingPressed(gp, this.map.buttons.SELECT) || Boolean(gp.buttons[8]?.pressed);
+    const startDown = this.isBindingPressed(gp, this.map.buttons.START) || Boolean(gp.buttons[9]?.pressed);
+    if (selectDown && startDown) {
+      const now = performance.now();
+      if (this.startSelectHoldStart === null) {
+        this.startSelectHoldStart = now;
+      } else if (!this.startSelectComboFired && now - this.startSelectHoldStart >= 550) {
+        this.startSelectComboFired = true;
+        this.callbacks.onHotkeyPress('OPEN_MENU', true);
+      }
+    } else {
+      this.startSelectHoldStart = null;
+      this.startSelectComboFired = false;
+    }
+
+    if (anyPressed) {
+      this.callbacks.onAnyInput?.();
     }
   }
 }

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -15,6 +15,7 @@ import {
   Settings2,
   ShieldCheck,
   Terminal,
+  Tv,
   Users,
 } from 'lucide-react';
 import { getSystemById } from '@shared/systems.config';
@@ -25,11 +26,23 @@ import { ProfileAvatar } from '../components/ProfileAvatar';
 import { GameDetailDrawer } from '../components/GameDetailDrawer';
 import { AdminModal } from '../components/AdminModal';
 import { formatRelativeTime } from '../components/SavesDrawer';
+import { FilterSelect } from '../components/FilterSelect';
+import { NavHintBar, type NavHintItem } from '../components/NavHintBar';
+import { useNavAction, useNavBackHandler, useSpatialNav } from '../input/SpatialNavProvider';
 
 interface LibraryPageProps {
   authData: AuthMeResponse;
   profile: ProfileDto;
 }
+
+const LIBRARY_HINTS: NavHintItem[] = [
+  { gamepadKey: 'D-Pad', remoteKey: '▲▼◄►', label: 'Browse' },
+  { gamepadKey: 'A', remoteKey: 'OK', label: 'Open', tone: 'primary' },
+  { gamepadKey: 'LB / RB', label: 'Systems' },
+  { gamepadKey: 'X', label: 'Favorites', tone: 'accent' },
+  { gamepadKey: 'Y', label: 'Search' },
+  { gamepadKey: 'B', remoteKey: 'Back', label: 'Back', tone: 'danger' },
+];
 
 export function LibraryPage({ authData, profile }: LibraryPageProps) {
   const navigate = useNavigate();
@@ -39,6 +52,12 @@ export function LibraryPage({ authData, profile }: LibraryPageProps) {
   const setArtType = useAppStore((s) => s.setArtType);
   const selectedSystem = useAppStore((s) => s.selectedSystem);
   const setSelectedSystem = useAppStore((s) => s.setSelectedSystem);
+  const setTvModePreference = useAppStore((s) => s.setTvModePreference);
+  const addToast = useAppStore((s) => s.addToast);
+  const { isTvMode, connectedGamepadName } = useSpatialNav();
+
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const systemBarRef = useRef<HTMLDivElement | null>(null);
 
   const [search, setSearch] = useState('');
   const [genre, setGenre] = useState('all');
@@ -52,6 +71,7 @@ export function LibraryPage({ authData, profile }: LibraryPageProps) {
   const isAdmin = authData.user.role === 'admin' && profile.profileRole === 'admin';
   const canManageProfiles = !profile.isKidLocked;
   const hasMultipleProfiles = authData.profiles.length > 1;
+  const hasOpenModal = Boolean(selectedGameId) || showAdmin;
 
   const { data: systemsData } = useQuery({
     queryKey: ['systems'],
@@ -84,6 +104,10 @@ export function LibraryPage({ authData, profile }: LibraryPageProps) {
   });
 
   const enabledSystems = systemsData?.systems ?? [];
+  const systemIds = useMemo(
+    () => ['all', ...enabledSystems.map((s) => s.id)],
+    [enabledSystems],
+  );
   const totalGamesCount = useMemo(
     () => enabledSystems.reduce((sum, s) => sum + s.gameCount, 0),
     [enabledSystems],
@@ -93,6 +117,45 @@ export function LibraryPage({ authData, profile }: LibraryPageProps) {
   const genres = gamesData?.genres ?? [];
   const continuePlaying = gamesData?.continuePlaying ?? [];
 
+  const cycleSystem = useCallback(
+    (delta: number) => {
+      if (systemIds.length <= 1) return;
+      const idx = systemIds.indexOf(selectedSystem);
+      const nextIdx = (idx === -1 ? 0 : idx + delta + systemIds.length) % systemIds.length;
+      setSelectedSystem(systemIds[nextIdx]);
+    },
+    [selectedSystem, setSelectedSystem, systemIds],
+  );
+
+  // Controller & TV Remote shortcuts on LibraryPage
+  useNavAction('LB', () => cycleSystem(-1), !hasOpenModal);
+  useNavAction('RB', () => cycleSystem(1), !hasOpenModal);
+  useNavAction('X', () => setOnlyFavorites((v) => !v), !hasOpenModal);
+  useNavAction(
+    'Y',
+    () => {
+      searchInputRef.current?.focus();
+      searchInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    },
+    !hasOpenModal,
+  );
+
+  useNavBackHandler(() => {
+    if (search) {
+      setSearch('');
+      return;
+    }
+    if (window.scrollY > 40) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      const firstSysBtn = systemBarRef.current?.querySelector<HTMLElement>('button');
+      firstSysBtn?.focus({ preventScroll: true });
+      return;
+    }
+    if (hasMultipleProfiles) {
+      navigate('/');
+    }
+  }, !hasOpenModal);
+
   const handleQuickResume = (item: (typeof continuePlaying)[number]) => {
     const sp = new URLSearchParams();
     if (item.lastModId) sp.set('modId', item.lastModId);
@@ -101,16 +164,46 @@ export function LibraryPage({ authData, profile }: LibraryPageProps) {
     navigate(`/play/${item.id}${qs ? `?${qs}` : ''}`);
   };
 
+  const toggleTvMode = () => {
+    const next = isTvMode ? 'off' : 'on';
+    setTvModePreference(next);
+    addToast({
+      type: 'info',
+      title: next === 'on' ? 'TV Mode Enabled' : 'TV Mode Disabled',
+      detail:
+        next === 'on'
+          ? 'Optimized for Onn 4K Pro / Google TV with 10-foot UI and remote/controller browsing.'
+          : 'Standard desktop/mobile layout restored.',
+    });
+  };
+
+  const genreOptions = useMemo(
+    () => [
+      { value: 'all', label: 'All Genres' },
+      ...genres.map((g) => ({ value: g, label: g })),
+    ],
+    [genres],
+  );
+
+  const sortOptions = useMemo(
+    () => [
+      { value: 'title', label: 'Sort: A–Z' },
+      { value: 'recent', label: 'Sort: Recently Played' },
+      { value: 'year', label: 'Sort: Release Year' },
+    ],
+    [],
+  );
+
   return (
-    <div className="flex min-h-[100dvh] flex-col bg-[#0b1120]">
+    <div className="pv-nav-bottom-pad flex min-h-[100dvh] flex-col bg-[#0b1120]">
       {/* Top Navigation Bar */}
       <header className="sticky top-0 z-30 border-b border-slate-800/90 bg-[#0b1120]/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+        <div className="pv-tv-safe mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={() => (hasMultipleProfiles ? navigate('/') : setShowAdmin(true))}
-              className="flex items-center gap-2.5 text-left"
+              className="flex items-center gap-2.5 rounded-xl text-left"
             >
               <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-900 ring-1 ring-slate-700/80">
                 <Gamepad2 className="h-5 w-5 text-indigo-400" />
@@ -119,9 +212,30 @@ export function LibraryPage({ authData, profile }: LibraryPageProps) {
                 PocketVault
               </span>
             </button>
+
+            {connectedGamepadName && (
+              <span className="hidden items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-950/40 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 md:inline-flex">
+                <Gamepad2 className="h-3.5 w-3.5" /> Controller Ready
+              </span>
+            )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div data-nav-group="header-actions" data-nav-group-axis="x" className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={toggleTvMode}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition sm:px-3 ${
+                isTvMode
+                  ? 'border-indigo-500/70 bg-indigo-600/25 text-indigo-200'
+                  : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-700 hover:bg-slate-800 hover:text-white'
+              }`}
+              title="Toggle Google TV / Big-Screen Mode"
+              aria-label="Toggle TV Mode"
+            >
+              <Tv className="h-3.5 w-3.5 text-indigo-400" />
+              <span className="hidden sm:inline">{isTvMode ? 'TV On' : 'TV'}</span>
+            </button>
+
             {canManageProfiles && (
               <button
                 type="button"
@@ -161,7 +275,12 @@ export function LibraryPage({ authData, profile }: LibraryPageProps) {
         </div>
 
         {/* System Switcher Bar (strictly enabled systems only — zero placeholders) */}
-        <div className="mx-auto flex max-w-7xl items-center gap-1.5 overflow-x-auto px-4 pb-3 sm:px-6">
+        <div
+          ref={systemBarRef}
+          data-nav-group="systems"
+          data-nav-group-axis="x"
+          className="pv-tv-safe mx-auto flex max-w-7xl items-center gap-1.5 overflow-x-auto px-4 pb-3 sm:px-6"
+        >
           <button
             type="button"
             onClick={() => setSelectedSystem('all')}
@@ -205,7 +324,7 @@ export function LibraryPage({ authData, profile }: LibraryPageProps) {
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-7xl flex-1 space-y-6 px-4 py-6 sm:px-6">
+      <main className="pv-tv-safe mx-auto w-full max-w-7xl flex-1 space-y-6 px-4 py-6 sm:px-6">
         {/* Continue Playing Shelf */}
         {continuePlaying.length > 0 && (
           <section>
@@ -214,13 +333,19 @@ export function LibraryPage({ authData, profile }: LibraryPageProps) {
                 <Clock className="h-4 w-4 text-indigo-400" /> Continue Playing
               </h2>
             </div>
-            <div className="flex gap-3.5 overflow-x-auto pb-2">
-              {continuePlaying.map((item) => {
+            <div
+              data-nav-group="continue-playing"
+              data-nav-group-axis="x"
+              className="flex gap-3.5 overflow-x-auto px-1 pb-2 pt-1"
+            >
+              {continuePlaying.map((item, idx) => {
                 const sys = getSystemById(item.systemId);
                 return (
                   <button
                     key={item.id}
                     type="button"
+                    data-nav-card="true"
+                    data-nav-autofocus={idx === 0 ? 'true' : undefined}
                     onClick={() => handleQuickResume(item)}
                     className="group flex w-60 shrink-0 flex-col overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/90 text-left transition hover:-translate-y-0.5 hover:border-indigo-500/60"
                   >
@@ -280,6 +405,7 @@ export function LibraryPage({ authData, profile }: LibraryPageProps) {
             <div className="relative min-w-[200px] flex-1">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
+                ref={searchInputRef}
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
@@ -288,32 +414,21 @@ export function LibraryPage({ authData, profile }: LibraryPageProps) {
               />
             </div>
 
-            {/* Genre dropdown */}
-            <select
+            {/* Controller & TV-friendly Genre picker */}
+            <FilterSelect
               value={genre}
-              onChange={(e) => setGenre(e.target.value)}
-              aria-label="Filter by genre"
-              className="rounded-xl border border-slate-700/80 bg-slate-950/70 px-3 py-2 text-xs font-semibold text-slate-200 focus:border-indigo-500 focus:outline-none"
-            >
-              <option value="all">All Genres</option>
-              {genres.map((g) => (
-                <option key={g} value={g}>
-                  {g}
-                </option>
-              ))}
-            </select>
+              options={genreOptions}
+              ariaLabel="Filter by Genre"
+              onChange={setGenre}
+            />
 
-            {/* Sort dropdown */}
-            <select
+            {/* Controller & TV-friendly Sort picker */}
+            <FilterSelect
               value={sort}
-              onChange={(e) => setSort(e.target.value as 'title' | 'recent' | 'year')}
-              aria-label="Sort games"
-              className="rounded-xl border border-slate-700/80 bg-slate-950/70 px-3 py-2 text-xs font-semibold text-slate-200 focus:border-indigo-500 focus:outline-none"
-            >
-              <option value="title">Sort: A–Z</option>
-              <option value="recent">Sort: Recently Played</option>
-              <option value="year">Sort: Release Year</option>
-            </select>
+              options={sortOptions}
+              ariaLabel="Sort Games"
+              onChange={(val) => setSort(val as 'title' | 'recent' | 'year')}
+            />
 
             {/* Box Art / Cartridge Art toggle (visible in Grid view) */}
             {galleryView === 'grid' && (
@@ -373,7 +488,7 @@ export function LibraryPage({ authData, profile }: LibraryPageProps) {
           </div>
 
           {/* Quick filter toggles */}
-          <div className="flex flex-wrap items-center gap-2">
+          <div data-nav-group="quick-filters" data-nav-group-axis="x" className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => setOnlyFavorites((v) => !v)}
@@ -436,7 +551,7 @@ export function LibraryPage({ authData, profile }: LibraryPageProps) {
               <code className="text-slate-300">.gba</code>, or{' '}
               <code className="text-slate-300">.zip</code> ROMs into{' '}
               <code className="text-slate-300">/roms</code> and trigger a rescan from Manage
-              Profiles & Library.
+              Profiles &amp; Library.
             </p>
             {isAdmin && (
               <button
@@ -449,13 +564,18 @@ export function LibraryPage({ authData, profile }: LibraryPageProps) {
             )}
           </div>
         ) : galleryView === 'grid' ? (
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-            {games.map((game) => {
+          <div
+            data-nav-primary="true"
+            className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5"
+          >
+            {games.map((game, idx) => {
               const sys = getSystemById(game.systemId);
               return (
                 <button
                   key={game.id}
                   type="button"
+                  data-nav-card="true"
+                  data-nav-autofocus={continuePlaying.length === 0 && idx === 0 ? 'true' : undefined}
                   onClick={() => setSelectedGameId(game.id)}
                   className="group flex flex-col overflow-hidden rounded-2xl border border-slate-800/90 bg-slate-900/75 text-left transition duration-200 hover:-translate-y-1 hover:border-slate-600 hover:shadow-xl"
                 >
@@ -504,14 +624,18 @@ export function LibraryPage({ authData, profile }: LibraryPageProps) {
           </div>
         ) : (
           /* List View */
-          <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/70">
+          <div
+            data-nav-primary="true"
+            className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/70"
+          >
             <div className="divide-y divide-slate-800/80">
-              {games.map((game) => {
+              {games.map((game, idx) => {
                 const sys = getSystemById(game.systemId);
                 return (
                   <button
                     key={game.id}
                     type="button"
+                    data-nav-autofocus={continuePlaying.length === 0 && idx === 0 ? 'true' : undefined}
                     onClick={() => setSelectedGameId(game.id)}
                     className="flex w-full items-center gap-3.5 px-4 py-3 text-left transition hover:bg-slate-800/60"
                   >
@@ -549,7 +673,7 @@ export function LibraryPage({ authData, profile }: LibraryPageProps) {
                         </span>
                       )}
                       {game.modCount > 0 && (
-                        <span className="rounded-md bg-fuchsia-950/70 px-2 py-0.5 text-[11px] font-semibold text-fuchsia-200 border border-fuchsia-700/40">
+                        <span className="rounded-md border border-fuchsia-700/40 bg-fuchsia-950/70 px-2 py-0.5 text-[11px] font-semibold text-fuchsia-200">
                           {game.modCount} Mod{game.modCount > 1 ? 's' : ''}
                         </span>
                       )}
@@ -567,7 +691,7 @@ export function LibraryPage({ authData, profile }: LibraryPageProps) {
       </main>
 
       {/* Footer */}
-      <footer className="mx-auto flex w-full max-w-7xl items-center justify-between px-4 py-4 text-xs text-slate-500 sm:px-6">
+      <footer className="pv-tv-safe mx-auto flex w-full max-w-7xl items-center justify-between px-4 py-4 text-xs text-slate-500 sm:px-6">
         <span>{authData.user.email}</span>
         {authData.authMode === 'dev' && (
           <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-950/40 px-2.5 py-0.5 font-semibold text-amber-300">
@@ -592,6 +716,8 @@ export function LibraryPage({ authData, profile }: LibraryPageProps) {
           onClose={() => setShowAdmin(false)}
         />
       )}
+
+      {!hasOpenModal && <NavHintBar hints={LIBRARY_HINTS} />}
     </div>
   );
 }

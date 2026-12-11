@@ -156,7 +156,7 @@ export const profilePreferences = sqliteTable(
     profileId: text('profile_id')
       .notNull()
       .references(() => profiles.id, { onDelete: 'cascade' }),
-    deviceClass: text('device_class', { enum: ['desktop', 'tablet', 'mobile'] }).notNull(),
+    deviceClass: text('device_class', { enum: ['desktop', 'tablet', 'mobile', 'tv'] }).notNull(),
     layoutJson: text('layout_json'),
     videoJson: text('video_json'),
     gamepadMapJson: text('gamepad_map_json'),
